@@ -1,0 +1,42 @@
+name: platine
+description: "Lecteur de musique mobile-first (Android/iOS/Windows) avec interface platine vinyle et étagères."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.11.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Lecture audio
+  just_audio: ^0.10.6
+  # Lecture en arrière-plan, écran verrouillé, boutons casque (Android/iOS)
+  audio_service: ^0.18.19
+  audio_session: ^0.2.4
+  # Backend audio Windows/Linux (libmpv)
+  just_audio_media_kit: ^2.1.0
+  media_kit_libs_windows_audio: ^1.0.9
+  media_kit_libs_linux: ^1.2.1
+  # Bibliothèque
+  file_picker: ^13.6.1
+  audio_metadata_reader: ^1.8.1
+  permission_handler: ^13.1.1
+  path_provider: ^2.1.6
+  # État et style
+  provider: ^6.1.5
+  google_fonts: ^9.0.0
+  crypto: ^3.0.6
+  # Téléchargement YouTube (mobile, et secours sur PC si yt-dlp est absent)
+  youtube_explode_dart: ^3.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/themes/

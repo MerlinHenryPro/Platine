@@ -1,0 +1,20 @@
+{
+  "name": "Boutique de nuit",
+  "author": "Platine",
+  "colors": {
+    "background": "#14121A",
+    "brick": "#8A3B2C",
+    "brickDark": "#5E2419",
+    "mortar": "#2B201E",
+    "wood": "#9A6334",
+    "woodDark": "#5C3519",
+    "woodLight": "#C98E52",
+    "neon": "#E4F120",
+    "neonAlt": "#29E0D0",
+    "ink": "#151515",
+    "paper": "#F2EBDD",
+    "vinyl": "#111114",
+    "platter": "#2A2B30",
+    "cardboard": "#B98A55"
+  }
+}
