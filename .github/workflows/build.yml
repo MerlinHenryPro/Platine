@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -31,6 +34,15 @@ jobs:
         with:
           name: platine-android
           path: build/app/outputs/flutter-apk/app-release.apk
+      # Publie l'APK dans la release « latest » : téléchargeable directement depuis le téléphone.
+      - name: Publier dans la release latest
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk platine.apk
+          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "Dernière version" --notes "APK compilé automatiquement à chaque modification de main."
+          gh release upload latest platine.apk --clobber
 
   windows:
     runs-on: windows-latest
