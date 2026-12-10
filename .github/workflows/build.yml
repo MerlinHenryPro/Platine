@@ -37,12 +37,15 @@ jobs:
       # Publie l'APK dans la release « latest » : téléchargeable directement depuis le téléphone.
       - name: Publier dans la release latest
         if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp build/app/outputs/flutter-apk/app-release.apk platine.apk
-          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "Dernière version" --notes "APK compilé automatiquement à chaque modification de main."
-          gh release upload latest platine.apk --clobber
+        run: cp build/app/outputs/flutter-apk/app-release.apk platine.apk
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: apk-latest
+          name: Dernière version (APK)
+          body: APK compilé automatiquement à chaque modification de main.
+          prerelease: true
+          files: platine.apk
 
   windows:
     runs-on: windows-latest
