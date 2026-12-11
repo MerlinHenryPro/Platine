@@ -41,6 +41,7 @@ class TrackTile extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             onLongPress: () => showTrackActions(context, track, from: actionsContext),
+            onSecondaryTap: () => showTrackActions(context, track, from: actionsContext), // clic droit (PC)
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 7, 2, 7),
               child: Row(

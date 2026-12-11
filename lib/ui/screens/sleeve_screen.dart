@@ -363,6 +363,7 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                     return InkWell(
                       onTap: () => playFrom(i),
                       onLongPress: () => showTrackActions(context, t, from: TrackContext(albumId: sleeve.id)),
+                      onSecondaryTap: () => showTrackActions(context, t, from: TrackContext(albumId: sleeve.id)),
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 6, 0, 6),
                         child: Row(

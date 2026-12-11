@@ -122,7 +122,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           // redessiner les boutons et le texte avec elle.
                           Expanded(
                             flex: 5,
-                            child: Center(child: RepaintBoundary(child: deck)),
+                            child: Center(
+                              child: RepaintBoundary(
+                                child: WheelSeek(audio: context.read<PlatineAudioHandler>(), child: deck),
+                              ),
+                            ),
                           ),
                           Expanded(
                             flex: 4,
@@ -133,7 +137,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     : Column(
                         children: [
                           Expanded(
-                            child: Center(child: RepaintBoundary(child: deck)),
+                            child: Center(
+                              child: RepaintBoundary(
+                                child: WheelSeek(audio: context.read<PlatineAudioHandler>(), child: deck),
+                              ),
+                            ),
                           ),
                           ClassicControls(theme: theme),
                           const SizedBox(height: 12),

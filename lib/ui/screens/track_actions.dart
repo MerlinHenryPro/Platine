@@ -38,7 +38,7 @@ Future<void> addToUpNext(BuildContext context, List<Track> tracks) async {
   }
 }
 
-/// Appui long ou « ⋮ » sur un morceau.
+/// Appui long, clic droit ou « ⋮ » sur un morceau.
 Future<void> showTrackActions(BuildContext context, Track t, {TrackContext? from}) async {
   final lib = context.read<LibraryService>();
   final theme = context.read<PlatineTheme>();
