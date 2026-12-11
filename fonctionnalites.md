@@ -1,0 +1,9 @@
+- [ ] consulter la liste de tous les artistes
+- [ ] consulter la liste de tous les albums
+- [ ] consulter la liste de tous les titres
+- [ ] créer des playlists (avec des emogis stppppppp)
+- [ ] conculter les playlists
+- [ ] depuis un titre, pouvoir accéder à son abom ou à l'artiste
+- [ ] voir les paroles (pas forcément en rythme avec la musique)
+- [ ] ajouter des titres dans une liste de lecture. Quand tu ajoutes un titre à la liste de lecture, celui-ci doit s'ajouter après le dernier que tu as ajouté à cette liste. Si tu sélectionne manuellement un titre, cette liste se vide/réinitialise
+- [ ] lecture aléatoire mais pas full aléatoire. Quand tu es en mode aléatoire ça change l'ordre des titres mais ça forme toujours une boucle où on doit écouter tous les morceaux téléchargés avant de réécouter "naturellement" le même son
