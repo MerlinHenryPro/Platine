@@ -186,7 +186,15 @@ class _MetadataScreenState extends State<MetadataScreen> {
   Widget build(BuildContext context) {
     final theme = context.read<PlatineTheme>();
     if (_tracks.isEmpty) {
-      return const Scaffold(body: Center(child: Text('Morceau introuvable')));
+      return Scaffold(
+        body: Center(
+          child: TextButton.icon(
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.arrow_back_rounded),
+            label: const Text('Morceau introuvable · Retour'),
+          ),
+        ),
+      );
     }
     final card = BoxDecoration(
       color: const Color(0xFF221A16).withValues(alpha: 0.92),

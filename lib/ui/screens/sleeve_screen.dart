@@ -19,11 +19,13 @@ import 'track_actions.dart';
 /// chacun sous forme de petit vinyle avec son étiquette.
 class SleeveScreen extends StatefulWidget {
   final String sleeveId;
-  const SleeveScreen({super.key, required this.sleeveId});
+  /// Morceau d'origine : permet de retrouver l'album même si ses infos ont changé.
+  final String? trackId;
+  const SleeveScreen({super.key, required this.sleeveId, this.trackId});
 
-  static Route<void> route(String id) => PageRouteBuilder(
+  static Route<void> route(String id, {String? trackId}) => PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 450),
-        pageBuilder: (_, _, _) => SleeveScreen(sleeveId: id),
+        pageBuilder: (_, _, _) => SleeveScreen(sleeveId: id, trackId: trackId),
         transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
       );
 
@@ -34,6 +36,29 @@ class SleeveScreen extends StatefulWidget {
 class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderStateMixin {
   late final AnimationController _slide =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 700))..forward();
+
+  // L'id d'un album dépend de son nom et de son artiste : après une modification
+  // des infos (ou un remplissage auto), on le retrouve grâce à ses morceaux.
+  late String _sleeveId = widget.sleeveId;
+  late List<String> _trackIds = [?widget.trackId];
+
+  Sleeve? _resolve(LibraryService lib) {
+    final direct = lib.sleeveById(_sleeveId);
+    if (direct != null) return direct;
+    if (_trackIds.isEmpty) return null;
+    final wanted = _trackIds.toSet();
+    Sleeve? best;
+    var bestCount = 0;
+    for (final s in lib.sleeves) {
+      if (s.kind != SleeveKind.album) continue;
+      final n = s.tracks.where((t) => wanted.contains(t.id)).length;
+      if (n > bestCount) {
+        best = s;
+        bestCount = n;
+      }
+    }
+    return best;
+  }
 
   @override
   void dispose() {
@@ -46,10 +71,24 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
     final theme = context.read<PlatineTheme>();
     final lib = context.watch<LibraryService>();
     final audio = context.read<PlatineAudioHandler>();
-    final sleeve = lib.sleeveById(widget.sleeveId);
+    final sleeve = _resolve(lib);
     if (sleeve == null) {
-      return const Scaffold(body: Center(child: Text('Pochette introuvable')));
+      // Plus d'album (ex. tous ses morceaux sont devenus des cassettes) : retour à l'étagère.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+      });
+      return Scaffold(
+        body: Center(
+          child: TextButton.icon(
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.arrow_back_rounded),
+            label: const Text('Retour'),
+          ),
+        ),
+      );
     }
+    _sleeveId = sleeve.id;
+    _trackIds = [for (final t in sleeve.tracks) t.id];
     final playlist = playlistOfSleeve(lib, sleeve);
     final width = MediaQuery.sizeOf(context).width;
     final cover = (width * 0.55).clamp(160.0, 280.0);
@@ -80,10 +119,6 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                         icon: Icon(Icons.edit_note_rounded, color: theme.paper),
                         onPressed: () async {
                           await Navigator.of(context).push(MetadataScreen.route(sleeve.tracks));
-                          // Album renommé : l'ancienne pochette n'existe plus.
-                          if (context.mounted && !lib.sleeves.any((s) => s.id == sleeve.id)) {
-                            Navigator.pop(context);
-                          }
                         },
                       ),
                     if (playlist != null) ...[

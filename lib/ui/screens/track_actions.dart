@@ -96,7 +96,7 @@ Future<void> showTrackActions(BuildContext context, Track t, {TrackContext? from
                   leading: const Icon(Icons.album_rounded),
                   title: const Text('Aller à l\'album'),
                   subtitle: Text(t.album!, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  onTap: () => go(() => nav.push(SleeveScreen.route(albumId))),
+                  onTap: () => go(() => nav.push(SleeveScreen.route(albumId, trackId: t.id))),
                 ),
               for (final a in {t.artist, if (t.albumArtist != null && t.albumArtist!.isNotEmpty) t.albumArtist!})
                 if (a != 'Artiste inconnu' && a != from?.artist)
