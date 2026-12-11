@@ -11,12 +11,23 @@ const int kBuildNumber = int.fromEnvironment('BUILD_NUMBER', defaultValue: 0);
 const String kGithubRepo = String.fromEnvironment('GITHUB_REPO', defaultValue: 'MerlinHenryPro/Platine');
 const String kReleaseTag = 'apk-latest';
 
+/// Numéro de version affiché (+1 à chaque publication), injecté par GitHub Actions.
+/// [kBuildNumber] reste le numéro interne qui sert aux comparaisons.
+const int kDisplayVersion = int.fromEnvironment('DISPLAY_VERSION', defaultValue: 0);
+
+/// Version installée telle qu'on la montre.
+String get installedVersionLabel =>
+    kBuildNumber == 0 ? 'développement' : '${kDisplayVersion > 0 ? kDisplayVersion : kBuildNumber}';
+
 class UpdateInfo {
   final int build;
+
+  /// Numéro affiché (version.json « version », sinon le numéro interne).
+  final int version;
   final int assetId;
   final String assetName;
   final int size;
-  const UpdateInfo({required this.build, required this.assetId, required this.assetName, required this.size});
+  const UpdateInfo({required this.build, required this.version, required this.assetId, required this.assetName, required this.size});
 }
 
 /// Mise à jour intégrée : lit la release `apk-latest` du dépôt GitHub,
@@ -97,6 +108,7 @@ class UpdateService {
       }
       return available.value = UpdateInfo(
         build: remoteBuild,
+        version: (versionJson['version'] as num?)?.toInt() ?? remoteBuild,
         assetId: asset['id'] as int,
         assetName: asset['name'] as String,
         size: asset['size'] as int,
