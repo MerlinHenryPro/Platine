@@ -7,7 +7,7 @@ import '../../services/library_service.dart';
 import '../../services/youtube_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
-import 'sleeve_screen.dart' show formatDuration;
+import '../widgets/track_tile.dart' show formatDuration;
 
 /// Le « comptoir d'import » : chercher ou coller un lien YouTube,
 /// télécharger l'audio, qui rejoint la collection (en cassette si pas d'album).

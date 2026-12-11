@@ -9,9 +9,11 @@ import '../widgets/brick_wall.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/vinyl_disc.dart';
+import '../widgets/track_tile.dart';
+import 'artist_screen.dart';
 import 'metadata_screen.dart';
 import 'player_screen.dart';
-import 'shelf_screen.dart';
+import 'track_actions.dart';
 
 /// Pochette ouverte : le disque sort de la pochette, puis la liste des morceaux,
 /// chacun sous forme de petit vinyle avec son étiquette.
@@ -44,16 +46,17 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
     final theme = context.read<PlatineTheme>();
     final lib = context.watch<LibraryService>();
     final audio = context.read<PlatineAudioHandler>();
-    final sleeve = lib.sleeves.where((s) => s.id == widget.sleeveId).firstOrNull;
+    final sleeve = lib.sleeveById(widget.sleeveId);
     if (sleeve == null) {
       return const Scaffold(body: Center(child: Text('Pochette introuvable')));
     }
+    final playlist = playlistOfSleeve(lib, sleeve);
     final width = MediaQuery.sizeOf(context).width;
     final cover = (width * 0.55).clamp(160.0, 280.0);
 
     Future<void> playFrom(int i) async {
       if (sleeve.tracks.isEmpty) return;
-      await audio.playTracks(sleeve.tracks, startIndex: i);
+      await audio.playTracks(sleeve.tracks, startIndex: i, label: sleeve.title);
       if (context.mounted) Navigator.of(context).push(PlayerScreen.route());
     }
 
@@ -83,15 +86,40 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                           }
                         },
                       ),
-                    if (sleeve.kind == SleeveKind.playlist)
+                    if (playlist != null) ...[
+                      IconButton(
+                        tooltip: 'Renommer / changer l\'emoji',
+                        icon: Icon(Icons.edit_rounded, color: theme.paper),
+                        onPressed: () => askPlaylist(context, existing: playlist),
+                      ),
                       IconButton(
                         tooltip: 'Supprimer la playlist',
                         icon: Icon(Icons.delete_outline, color: theme.paper),
-                        onPressed: () {
-                          lib.deletePlaylist(sleeve.id.substring('playlist:'.length));
-                          Navigator.pop(context);
+                        onPressed: () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (c) => AlertDialog(
+                              title: Text('Supprimer « ${playlist.name} » ?'),
+                              content: const Text('Les morceaux restent dans ta collection.'),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+                                FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Supprimer')),
+                              ],
+                            ),
+                          );
+                          if (ok == true) {
+                            await lib.deletePlaylist(playlist.id);
+                            if (context.mounted) Navigator.pop(context);
+                          }
                         },
                       ),
+                    ],
+                    IconButton(
+                      icon: Icon(Icons.more_vert_rounded, color: theme.paper),
+                      onPressed: sleeve.tracks.isEmpty
+                          ? null
+                          : () => showListActions(context, sleeve.tracks, label: sleeve.title),
+                    ),
                   ],
                 ),
               ),
@@ -126,7 +154,9 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                                 decoration: const BoxDecoration(
                                   boxShadow: [BoxShadow(color: Colors.black, blurRadius: 18, offset: Offset(6, 6))],
                                 ),
-                                child: CoverArt(path: sleeve.coverPath, title: sleeve.title, theme: theme, size: cover),
+                                child: playlist != null
+                                    ? PlaylistCover(emoji: playlist.emoji, name: playlist.name, coverPath: sleeve.coverPath, size: cover)
+                                    : CoverArt(path: sleeve.coverPath, title: sleeve.title, theme: theme, size: cover),
                               ),
                             ),
                           ),
@@ -144,57 +174,109 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                     children: [
                       Text(sleeve.title, style: theme.display(34)),
                       const SizedBox(height: 4),
-                      Text(sleeve.subtitle, style: theme.body(18, color: theme.neonAlt)),
+                      if (playlist != null)
+                        Text(
+                          sleeve.tracks.isEmpty
+                              ? 'Vide pour l\'instant : ajoute des titres avec « ⋮ » › Ajouter à une playlist'
+                              : '${sleeve.tracks.length} titres · ${formatDuration(sleeve.duration)}',
+                          style: theme.body(16, color: theme.neonAlt),
+                        )
+                      else
+                        GestureDetector(
+                          onTap: () => Navigator.of(context).push(ArtistScreen.route(sleeve.subtitle)),
+                          child: Text(
+                            [sleeve.subtitle, if (sleeve.year != null) '${sleeve.year}'].join(' · '),
+                            style: theme.body(18, color: theme.neonAlt).copyWith(decoration: TextDecoration.underline,
+                                decorationColor: theme.neonAlt.withValues(alpha: 0.4)),
+                          ),
+                        ),
                       const SizedBox(height: 12),
                       Row(
                         children: [
                           FilledButton.icon(
-                            onPressed: () => playFrom(0),
+                            onPressed: sleeve.tracks.isEmpty
+                                ? null
+                                : () => audio.playTracks(sleeve.tracks, label: sleeve.title, shuffle: false),
                             icon: const Icon(Icons.play_arrow_rounded),
                             label: const Text('Écouter'),
                           ),
                           const SizedBox(width: 10),
-                          Text('${sleeve.tracks.length} titres', style: theme.body(15, color: theme.paper.withValues(alpha: 0.6))),
+                          OutlinedButton.icon(
+                            onPressed: sleeve.tracks.isEmpty ? null : () => audio.playShuffled(sleeve.tracks, label: sleeve.title),
+                            icon: const Icon(Icons.shuffle_rounded),
+                            label: const Text('Aléatoire'),
+                          ),
                         ],
                       ),
                     ],
                   ),
                 ),
               ),
-              SliverList.builder(
-                itemCount: sleeve.tracks.length,
-                itemBuilder: (context, i) {
-                  final t = sleeve.tracks[i];
-                  return InkWell(
-                    onTap: () => playFrom(i),
-                    onLongPress: () => showTrackActions(context, t),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                      child: Row(
-                        children: [
-                          VinylDisc(size: 52, theme: theme, title: t.title, coverPath: t.coverPath, angle: i * 0.7),
-                          const SizedBox(width: 12),
-                          SizedBox(
-                            width: 26,
-                            child: Text('${t.trackNumber ?? i + 1}', style: theme.display(20, color: theme.neon)),
+              if (playlist != null)
+                // Playlist : on réordonne en glissant la poignée.
+                SliverReorderableList(
+                  itemCount: sleeve.tracks.length,
+                  onReorderItem: (from, to) => lib.movePlaylistTrack(playlist, from, to),
+                  itemBuilder: (context, i) {
+                    final t = sleeve.tracks[i];
+                    return Material(
+                      key: ValueKey(t.id),
+                      type: MaterialType.transparency,
+                      child: TrackTile(
+                        track: t,
+                        actionsContext: TrackContext(playlist: playlist),
+                        onTap: () => playFrom(i),
+                        trailing: ReorderableDragStartListener(
+                          index: i,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            child: Icon(Icons.drag_handle_rounded, color: theme.paper.withValues(alpha: 0.6)),
                           ),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(18)),
-                                Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                    style: theme.body(14, color: theme.paper.withValues(alpha: 0.6))),
-                              ],
-                            ),
-                          ),
-                          Text(t.durationMs > 0 ? formatDuration(t.duration) : '', style: theme.body(14, color: theme.paper.withValues(alpha: 0.6))),
-                        ],
+                        ),
                       ),
-                    ),
-                  );
-                },
-              ),
+                    );
+                  },
+                )
+              else
+                SliverList.builder(
+                  itemCount: sleeve.tracks.length,
+                  itemBuilder: (context, i) {
+                    final t = sleeve.tracks[i];
+                    return InkWell(
+                      onTap: () => playFrom(i),
+                      onLongPress: () => showTrackActions(context, t, from: TrackContext(albumId: sleeve.id)),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 0, 6),
+                        child: Row(
+                          children: [
+                            VinylDisc(size: 52, theme: theme, title: t.title, coverPath: t.coverPath, angle: i * 0.7),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 26,
+                              child: Text('${t.trackNumber ?? i + 1}', style: theme.display(20, color: theme.neon)),
+                            ),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(18)),
+                                  Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                      style: theme.body(14, color: theme.paper.withValues(alpha: 0.6))),
+                                ],
+                              ),
+                            ),
+                            Text(t.durationMs > 0 ? formatDuration(t.duration) : '',
+                                style: theme.body(14, color: theme.paper.withValues(alpha: 0.6))),
+                            IconButton(
+                              icon: Icon(Icons.more_vert_rounded, color: theme.paper.withValues(alpha: 0.7)),
+                              onPressed: () => showTrackActions(context, t, from: TrackContext(albumId: sleeve.id)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
               const SliverToBoxAdapter(child: SizedBox(height: 100)),
             ],
           ),
@@ -203,10 +285,4 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
       bottomNavigationBar: const SafeArea(child: MiniPlayer()),
     );
   }
-}
-
-String formatDuration(Duration d) {
-  final m = d.inMinutes;
-  final s = d.inSeconds % 60;
-  return '$m:${s.toString().padLeft(2, '0')}';
 }

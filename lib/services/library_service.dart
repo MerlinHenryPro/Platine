@@ -34,6 +34,15 @@ class LibraryService extends ChangeNotifier {
 
   List<Track> get tracks => _tracks.values.toList();
 
+  /// Préférences d'affichage (onglet ouvert, tris…), gardées avec la bibliothèque.
+  final Map<String, dynamic> _prefs = {};
+  T? pref<T>(String key) => _prefs[key] is T ? _prefs[key] as T : null;
+  Future<void> setPref(String key, Object? value) async {
+    _prefs[key] = value;
+    await _save();
+    notifyListeners();
+  }
+
   Future<void> init() async {
     _dataDir = await getApplicationSupportDirectory();
     await Directory('${_dataDir.path}/covers').create(recursive: true);
@@ -50,6 +59,7 @@ class LibraryService extends ChangeNotifier {
         }
         final settings = j['settings'] as Map<String, dynamic>? ?? {};
         autoFillOnImport = settings['autoFillOnImport'] as bool? ?? true;
+        _prefs.addAll((settings['prefs'] as Map?)?.cast<String, dynamic>() ?? {});
       } catch (e) {
         lastError = 'Bibliothèque illisible : $e';
       }
@@ -62,7 +72,7 @@ class LibraryService extends ChangeNotifier {
     await f.writeAsString(jsonEncode({
       'tracks': _tracks.values.map((t) => t.toJson()).toList(),
       'playlists': _playlists.map((p) => p.toJson()).toList(),
-      'settings': {'autoFillOnImport': autoFillOnImport},
+      'settings': {'autoFillOnImport': autoFillOnImport, 'prefs': _prefs},
     }));
   }
 
@@ -413,7 +423,8 @@ class LibraryService extends ChangeNotifier {
               kind: SleeveKind.playlist,
               title: p.name,
               subtitle: '${p.trackIds.length} morceaux',
-              tracks: p.trackIds.map((id) => _tracks[id]).whereType<Track>().toList(),
+              emoji: p.emoji,
+              tracks: playlistTracks(p),
             ))
         .toList();
     return [...playlists, ...albums];
@@ -426,16 +437,56 @@ class LibraryService extends ChangeNotifier {
 
   List<Playlist> get playlists => List.unmodifiable(_playlists);
 
-  Future<Playlist> createPlaylist(String name) async {
-    final p = Playlist(id: DateTime.now().microsecondsSinceEpoch.toString(), name: name);
+  Playlist? playlistById(String id) => _playlists.where((p) => p.id == id).firstOrNull;
+
+  List<Track> playlistTracks(Playlist p) => p.trackIds.map((id) => _tracks[id]).whereType<Track>().toList();
+
+  Future<Playlist> createPlaylist(String name, {String? emoji}) async {
+    final p = Playlist(id: DateTime.now().microsecondsSinceEpoch.toString(), name: name, emoji: emoji);
     _playlists.add(p);
     await _save();
     notifyListeners();
     return p;
   }
 
-  Future<void> addToPlaylist(Playlist p, Track t) async {
-    if (!p.trackIds.contains(t.id)) p.trackIds.add(t.id);
+  Future<void> updatePlaylist(Playlist p, {required String name, String? emoji}) async {
+    p.name = name;
+    p.emoji = emoji;
+    await _save();
+    notifyListeners();
+  }
+
+  Future<void> addToPlaylist(Playlist p, Track t) => addAllToPlaylist(p, [t]);
+
+  /// Ajoute des morceaux à la fin d'une playlist (sans doublons). Renvoie le nombre ajouté.
+  Future<int> addAllToPlaylist(Playlist p, List<Track> tracks) async {
+    var n = 0;
+    for (final t in tracks) {
+      if (!p.trackIds.contains(t.id)) {
+        p.trackIds.add(t.id);
+        n++;
+      }
+    }
+    await _save();
+    notifyListeners();
+    return n;
+  }
+
+  Future<void> removeFromPlaylist(Playlist p, Track t) async {
+    p.trackIds.remove(t.id);
+    await _save();
+    notifyListeners();
+  }
+
+  /// Réordonne une playlist (indices dans la liste des morceaux présents).
+  Future<void> movePlaylistTrack(Playlist p, int from, int to) async {
+    final visible = playlistTracks(p).map((t) => t.id).toList();
+    if (from < 0 || from >= visible.length) return;
+    final id = visible.removeAt(from);
+    visible.insert(to.clamp(0, visible.length), id);
+    p.trackIds
+      ..clear()
+      ..addAll(visible);
     await _save();
     notifyListeners();
   }
@@ -445,4 +496,86 @@ class LibraryService extends ChangeNotifier {
     await _save();
     notifyListeners();
   }
+
+  // ---------- Vues façon Samsung Music ----------
+
+  List<Sleeve> get albums => sleeves.where((s) => s.kind == SleeveKind.album).toList();
+
+  Sleeve? sleeveById(String id) => sleeves.where((s) => s.id == id).firstOrNull;
+
+  /// Morceaux regroupés par artiste (tag « artiste » du morceau).
+  Map<String, List<Track>> get artists => _groupBy((t) => t.artist);
+
+  /// Morceaux regroupés par dossier.
+  Map<String, List<Track>> get folders => _groupBy((t) => t.folder);
+
+  /// Morceaux regroupés par genre.
+  Map<String, List<Track>> get genres => _groupBy((t) => t.genre?.trim().isNotEmpty == true ? t.genre!.trim() : 'Sans genre');
+
+  Map<String, List<Track>> _groupBy(String Function(Track) key) {
+    final m = <String, List<Track>>{};
+    for (final t in _tracks.values) {
+      m.putIfAbsent(key(t), () => []).add(t);
+    }
+    for (final l in m.values) {
+      l.sort(compareAlbumOrder);
+    }
+    return m;
+  }
+
+  /// Morceaux d'un artiste : ceux qu'il chante, plus ceux de ses albums.
+  List<Track> tracksOfArtist(String name) {
+    final n = name.toLowerCase();
+    return _tracks.values
+        .where((t) => t.artist.toLowerCase() == n || (t.albumArtist?.toLowerCase() == n))
+        .toList()
+      ..sort(compareAlbumOrder);
+  }
+
+  /// Albums d'un artiste (en artiste d'album ou en artiste principal).
+  List<Sleeve> albumsOfArtist(String name) {
+    final n = name.toLowerCase();
+    return albums
+        .where((s) => s.subtitle.toLowerCase() == n || s.tracks.any((t) => t.artist.toLowerCase() == n))
+        .toList()
+      ..sort((a, b) => (a.year ?? 9999).compareTo(b.year ?? 9999));
+  }
+
+  // ---------- Paroles ----------
+
+  File _lyricsFile(Track t) => File('${_dataDir.path}/lyrics/${t.id}.txt');
+
+  /// Paroles enregistrées dans Platine, sinon celles du fichier (tag USLT, LYRICS…).
+  Future<String?> lyricsOf(Track t) async {
+    final f = _lyricsFile(t);
+    if (await f.exists()) {
+      final s = await f.readAsString();
+      return s.trim().isEmpty ? null : s;
+    }
+    if (t.path.startsWith('http')) return null;
+    try {
+      final path = t.path;
+      final s = await Isolate.run(() => readMetadata(File(path)).lyrics);
+      return s?.trim().isEmpty ?? true ? null : s;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveLyrics(Track t, String text) async {
+    final f = _lyricsFile(t);
+    await f.parent.create(recursive: true);
+    await f.writeAsString(text);
+  }
+}
+
+/// Ordre naturel : artiste d'album, album, numéro de piste, titre.
+int compareAlbumOrder(Track a, Track b) {
+  int c(String? x, String? y) => (x ?? '').toLowerCase().compareTo((y ?? '').toLowerCase());
+  var r = c(a.albumArtist ?? a.artist, b.albumArtist ?? b.artist);
+  if (r != 0) return r;
+  r = c(a.album, b.album);
+  if (r != 0) return r;
+  r = (a.trackNumber ?? 999).compareTo(b.trackNumber ?? 999);
+  return r != 0 ? r : c(a.title, b.title);
 }
