@@ -216,7 +216,7 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                 // Playlist : on réordonne en glissant la poignée.
                 SliverReorderableList(
                   itemCount: sleeve.tracks.length,
-                  onReorder: (from, to) => lib.movePlaylistTrack(playlist, from, to > from ? to - 1 : to),
+                  onReorderItem: (from, to) => lib.movePlaylistTrack(playlist, from, to),
                   itemBuilder: (context, i) {
                     final t = sleeve.tracks[i];
                     return Material(
