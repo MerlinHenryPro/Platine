@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../services/crash_log.dart';
 import '../../services/library_service.dart';
 import '../../services/update_service.dart';
 import '../../theme/platine_theme.dart';
@@ -19,6 +21,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final _token = TextEditingController();
   String? _status;
+  String? _crash;
   UpdateInfo? _update;
   double? _progress;
   bool _busy = false;
@@ -28,6 +31,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    CrashLog.read().then((c) {
+      if (mounted) setState(() => _crash = c);
+    });
     context.read<UpdateService>().readToken().then((t) {
       if (mounted && t != null) _token.text = t;
     });
@@ -182,6 +188,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
+              if (_crash != null) ...[
+                const SizedBox(height: 14),
+                Container(
+                  decoration: card,
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Dernier plantage', style: theme.display(22)),
+                      const SizedBox(height: 4),
+                      Text('Copie ce rapport et envoie-le dans la conversation pour que je corrige.',
+                          style: theme.body(14, color: theme.paper.withValues(alpha: 0.6))),
+                      const SizedBox(height: 10),
+                      Container(
+                        constraints: const BoxConstraints(maxHeight: 180),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(color: Colors.black38, borderRadius: BorderRadius.circular(8)),
+                        child: SingleChildScrollView(
+                          child: SelectableText(_crash!, style: theme.body(12, color: theme.paper.withValues(alpha: 0.8))),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 10,
+                        children: [
+                          FilledButton.tonal(
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: _crash!));
+                              ScaffoldMessenger.of(context)
+                                  .showSnackBar(const SnackBar(content: Text('Rapport copié.')));
+                            },
+                            child: const Text('Copier'),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              await CrashLog.clear();
+                              if (mounted) setState(() => _crash = null);
+                            },
+                            child: const Text('Effacer'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               Container(
                 decoration: card,

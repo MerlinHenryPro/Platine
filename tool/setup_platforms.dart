@@ -110,6 +110,15 @@ import java.io.File
 class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Journal du dernier plantage, affiché dans Réglages pour pouvoir l'envoyer.
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                File(filesDir, "crash.txt").writeText(
+                    java.util.Date().toString() + " [" + thread.name + "]\\n" + android.util.Log.getStackTraceString(error))
+            } catch (_: Throwable) {}
+            previous?.uncaughtException(thread, error)
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "platine/installer")
             .setMethodCallHandler { call, result ->
                 if (call.method != "installApk") {
@@ -166,7 +175,7 @@ class MainActivity : AudioServiceActivity() {
                             if (file != null) result.success(file.absolutePath)
                             else result.error("YTDLP", "Fichier introuvable après le téléchargement.", null)
                         }
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         val msg = e.message?.lines()?.lastOrNull { it.startsWith("ERROR") } ?: e.message
                         main.post { result.error("YTDLP", msg, null) }
                     }
@@ -181,7 +190,7 @@ class MainActivity : AudioServiceActivity() {
                                 else "yt-dlp est déjà à jour."
                             )
                         }
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         main.post { result.error("YTDLP", e.message, null) }
                     }
                 }.start()
@@ -226,6 +235,15 @@ class MainActivity : AudioServiceActivity() {
     manifest.writeAsStringSync(mf);
     stdout.writeln('AndroidManifest.xml : FileProvider ajouté.');
   }
+
+  // R8 ne doit pas toucher à youtubedl-android (réflexion, extraction de Python).
+  File('android/app/proguard-rules.pro').writeAsStringSync('''
+-keep class com.yausername.** { *; }
+-keep class org.apache.commons.compress.archivers.zip.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
+-dontwarn com.fasterxml.jackson.**
+-dontwarn org.apache.commons.**
+''');
 
   // androidx.core pour FileProvider.
   if (gradle.existsSync()) {
