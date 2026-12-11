@@ -4,8 +4,10 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../models/sleeve.dart';
 import '../models/track.dart';
 import 'audio_handler.dart';
 import 'library_service.dart';
@@ -81,6 +83,20 @@ class RemoteTrack {
       };
 }
 
+/// Une playlist telle que décrite par un autre appareil.
+class RemotePlaylist {
+  final String id;
+  final String name;
+  final String? emoji;
+  final List<String> trackIds;
+
+  RemotePlaylist.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as String,
+        name = j['name'] as String? ?? 'Playlist',
+        emoji = j['emoji'] as String?,
+        trackIds = (j['trackIds'] as List? ?? []).cast<String>();
+}
+
 /// Progression d'un transfert en cours.
 class TransferProgress {
   final String label;
@@ -114,6 +130,10 @@ class SyncService extends ChangeNotifier {
   String? lastError;
   TransferProgress? progress;
   bool _cancel = false;
+
+  /// Android : garder Platine joignable quand l'appli est réduite
+  /// (service de premier plan avec une notification discrète).
+  bool background = true;
 
   /// Dernier message reçu d'un autre appareil (ex. « 3 morceaux reçus de PC »).
   final ValueNotifier<String?> incoming = ValueNotifier(null);
@@ -157,6 +177,7 @@ class SyncService extends ChangeNotifier {
         deviceId = j['deviceId'] as String;
         deviceName = j['deviceName'] as String;
         code = j['code'] as String;
+        background = j['background'] as bool? ?? true;
         for (final p in (j['peers'] as List? ?? [])) {
           final peer = SyncPeer.fromJson(p as Map<String, dynamic>);
           _peers[peer.id] = peer;
@@ -184,6 +205,7 @@ class SyncService extends ChangeNotifier {
       'deviceId': deviceId,
       'deviceName': deviceName,
       'code': code,
+      'background': background,
       'peers': _peers.values.where((p) => p.paired).map((p) => p.toJson()).toList(),
     }));
   }
@@ -194,6 +216,72 @@ class SyncService extends ChangeNotifier {
     await _save();
     _announce();
     notifyListeners();
+  }
+
+  // ---------- Arrière-plan (Android) ----------
+
+  bool get backgroundSupported => Platform.isAndroid;
+
+  /// À appeler quand l'appli est au premier plan (Android interdit de lancer
+  /// un service de premier plan depuis l'arrière-plan).
+  Future<void> startBackground() async {
+    if (!backgroundSupported || !background) return;
+    try {
+      FlutterForegroundTask.init(
+        androidNotificationOptions: AndroidNotificationOptions(
+          channelId: 'fr.platine.sync',
+          channelName: 'Synchro Platine',
+          channelDescription: 'Garde Platine joignable par tes autres appareils.',
+          channelImportance: NotificationChannelImportance.MIN,
+          priority: NotificationPriority.MIN,
+          onlyAlertOnce: true,
+          showWhen: false,
+        ),
+        iosNotificationOptions: const IOSNotificationOptions(showNotification: false),
+        foregroundTaskOptions: ForegroundTaskOptions(
+          eventAction: ForegroundTaskEventAction.nothing(),
+          allowWakeLock: true,
+          allowWifiLock: true,
+        ),
+      );
+      if (await FlutterForegroundTask.checkNotificationPermission() != NotificationPermission.granted) {
+        await FlutterForegroundTask.requestNotificationPermission();
+      }
+      if (await FlutterForegroundTask.isRunningService) return;
+      await FlutterForegroundTask.startService(
+        serviceId: 4732,
+        serviceTypes: [ForegroundServiceTypes.specialUse],
+        notificationTitle: 'Platine : synchro active',
+        notificationText: 'Tes autres appareils peuvent t\'envoyer ou écouter ta musique.',
+        callback: syncServiceCallback,
+      );
+    } catch (e) {
+      debugPrint('Synchro en arrière-plan impossible : $e');
+    }
+  }
+
+  Future<void> setBackground(bool on) async {
+    background = on;
+    await _save();
+    notifyListeners();
+    if (!backgroundSupported) return;
+    if (on) {
+      await startBackground();
+    } else {
+      try {
+        await FlutterForegroundTask.stopService();
+      } catch (_) {}
+    }
+  }
+
+  /// Ouvre le réglage Android pour ne pas mettre Platine en veille.
+  Future<void> openBatterySettings() async {
+    if (!backgroundSupported) return;
+    try {
+      if (!await FlutterForegroundTask.isIgnoringBatteryOptimizations) {
+        await FlutterForegroundTask.openIgnoreBatteryOptimizationSettings();
+      }
+    } catch (_) {}
   }
 
   Future<void> start() async {
@@ -330,11 +418,14 @@ class SyncService extends ChangeNotifier {
   Uri trackUri(SyncPeer p, String trackId) => Uri.parse('${p.base}/track/$trackId?k=${p.code}');
   Uri coverUri(SyncPeer p, String trackId) => Uri.parse('${p.base}/cover/$trackId?k=${p.code}');
 
-  /// Bibliothèque de l'autre appareil.
-  Future<List<RemoteTrack>> remoteLibrary(SyncPeer p) async {
+  /// Bibliothèque de l'autre appareil : morceaux et playlists.
+  Future<(List<RemoteTrack>, List<RemotePlaylist>)> remoteLibrary(SyncPeer p) async {
     final j = await _getJson(Uri.parse('${p.base}/library?k=${p.code}'));
     p.lastSeen = DateTime.now();
-    return (j['tracks'] as List).map((t) => RemoteTrack.fromJson(t as Map<String, dynamic>)).toList();
+    return (
+      (j['tracks'] as List).map((t) => RemoteTrack.fromJson(t as Map<String, dynamic>)).toList(),
+      (j['playlists'] as List? ?? []).map((t) => RemotePlaylist.fromJson(t as Map<String, dynamic>)).toList(),
+    );
   }
 
   /// Écouter ici, en streaming, des morceaux stockés sur l'autre appareil.
@@ -399,16 +490,19 @@ class SyncService extends ChangeNotifier {
   void cancelTransfer() => _cancel = true;
 
   /// Récupérer sur cet appareil des morceaux choisis sur l'autre.
-  Future<int> download(SyncPeer p, List<RemoteTrack> tracks) async {
+  /// [playlists] : playlists cochées, recréées ici avec les morceaux reçus.
+  Future<int> download(SyncPeer p, List<RemoteTrack> tracks, {List<RemotePlaylist> playlists = const []}) async {
     _cancel = false;
     var ok = 0;
+    final localIds = <String, String>{}; // id distant -> id local
     try {
       for (var i = 0; i < tracks.length; i++) {
         if (_cancel) break;
         final t = tracks[i];
         _setProgress(TransferProgress('Réception : ${t.title}', i, tracks.length, 0));
-        final dest = await _uniqueFile(t.fileName, t.size);
+        final (dest, existing) = await _uniqueFile(t.fileName, t.size);
         if (dest == null) {
+          if (existing != null) localIds[t.id] = existing.id;
           ok++; // déjà présent
           continue;
         }
@@ -436,8 +530,13 @@ class SyncService extends ChangeNotifier {
         await tmp.rename(dest.path);
         String? cover;
         if (t.hasCover) cover = await _fetchCover(p, t.id, dest.path);
-        await library.importReceived(dest.path, t.meta(), coverPath: cover);
+        final local = await library.importReceived(dest.path, t.meta(), coverPath: cover);
+        localIds[t.id] = local.id;
         ok++;
+      }
+      for (final pl in playlists) {
+        final ids = pl.trackIds.map((id) => localIds[id]).whereType<String>().toList();
+        await _mergePlaylist(pl.name, pl.emoji, ids);
       }
     } finally {
       _setProgress(null);
@@ -465,9 +564,11 @@ class SyncService extends ChangeNotifier {
   }
 
   /// Envoyer vers l'autre appareil des morceaux choisis ici.
-  Future<int> upload(SyncPeer p, List<Track> tracks) async {
+  /// [playlists] : playlists cochées, recréées sur l'autre appareil.
+  Future<int> upload(SyncPeer p, List<Track> tracks, {List<Playlist> playlists = const []}) async {
     _cancel = false;
     var ok = 0;
+    final remoteIds = <String, String>{}; // id ici -> id là-bas
     try {
       for (var i = 0; i < tracks.length; i++) {
         if (_cancel) break;
@@ -492,10 +593,21 @@ class SyncService extends ChangeNotifier {
           return chunk;
         }));
         final res = await req.close();
-        await res.drain<void>();
+        final body = await res.transform(utf8.decoder).join();
         if (res.statusCode == 403) throw Exception('Code de jumelage refusé.');
         if (res.statusCode != 200) throw Exception('Erreur ${res.statusCode} sur « ${t.title} »');
+        final id = (jsonDecode(body) as Map<String, dynamic>)['id'];
+        if (id is String) remoteIds[t.id] = id;
         ok++;
+      }
+      for (final pl in playlists) {
+        final ids = pl.trackIds.map((id) => remoteIds[id]).whereType<String>().toList();
+        if (ids.isEmpty) continue;
+        await _post(
+          Uri.parse('${p.base}/playlist?k=${p.code}'),
+          utf8.encode(jsonEncode({'name': pl.name, 'emoji': pl.emoji, 'trackIds': ids, 'from': deviceName})),
+          contentType: ContentType.json,
+        );
       }
     } finally {
       _setProgress(null);
@@ -508,8 +620,8 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Fichier de destination libre, ou null si le même fichier (nom + taille) est déjà reçu.
-  Future<File?> _uniqueFile(String fileName, int size) async {
+  /// Fichier de destination libre, ou (null, morceau) si le même fichier (nom + taille) est déjà reçu.
+  Future<(File?, Track?)> _uniqueFile(String fileName, int size) async {
     final safe = fileName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final dot = safe.lastIndexOf('.');
     final stem = dot > 0 ? safe.substring(0, dot) : safe;
@@ -519,12 +631,21 @@ class SyncService extends ChangeNotifier {
     while (await f.exists()) {
       if (size > 0 && await f.length() == size) {
         if (!library.containsPath(f.path)) await library.importPaths([f.path]);
-        return null;
+        return (null, library.trackByPath(f.path));
       }
       f = File('${receiveDir.path}${Platform.pathSeparator}$stem ($n)$ext');
       n++;
     }
-    return f;
+    return (f, null);
+  }
+
+  /// Ajoute les morceaux à la playlist du même nom (créée si besoin).
+  Future<void> _mergePlaylist(String name, String? emoji, List<String> trackIds) async {
+    final tracks = trackIds.map(library.trackById).whereType<Track>().toList();
+    if (tracks.isEmpty) return;
+    final pl = library.playlists.where((x) => x.name == name).firstOrNull ??
+        await library.createPlaylist(name, emoji: emoji);
+    await library.addAllToPlaylist(pl, tracks);
   }
 
   Map<String, dynamic> _describe(Track t) {
@@ -568,7 +689,11 @@ class SyncService extends ChangeNotifier {
             'tracks': [
               for (final t in library.tracks)
                 if (!t.path.startsWith('http')) _describe(t)
-            ]
+            ],
+            'playlists': [
+              for (final pl in library.playlists)
+                {'id': pl.id, 'name': pl.name, 'emoji': pl.emoji, 'trackIds': pl.trackIds},
+            ],
           });
         case 'track' when seg.length > 1:
           final t = library.trackById(seg[1]);
@@ -580,6 +705,12 @@ class SyncService extends ChangeNotifier {
           return await _serveFile(req, File(t!.coverPath!));
         case 'upload' when req.method == 'POST':
           return await _receiveUpload(req);
+        case 'playlist' when req.method == 'POST':
+          final j = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>;
+          await _mergePlaylist(j['name'] as String? ?? 'Playlist', j['emoji'] as String?,
+              (j['trackIds'] as List? ?? []).cast<String>());
+          incoming.value = 'Playlist « ${j['name']} » reçue de ${j['from'] ?? 'l\'autre appareil'}.';
+          return await _json(res, {'ok': true});
         case 'play' when req.method == 'POST':
           return await _receivePlay(req);
       }
@@ -665,10 +796,10 @@ class SyncService extends ChangeNotifier {
         : jsonDecode(utf8.decode(base64Url.decode(raw))) as Map<String, dynamic>;
     final name = meta['fileName'] as String? ?? 'morceau-${DateTime.now().millisecondsSinceEpoch}';
     final size = req.contentLength;
-    final dest = await _uniqueFile(name, size);
+    final (dest, existing) = await _uniqueFile(name, size);
     if (dest == null) {
       await req.drain<void>();
-      return _json(req.response, {'ok': true, 'skipped': true});
+      return _json(req.response, {'ok': true, 'skipped': true, 'id': existing?.id});
     }
     final tmp = File('${dest.path}.part');
     final sink = tmp.openWrite();
@@ -681,13 +812,13 @@ class SyncService extends ChangeNotifier {
       return;
     }
     await tmp.rename(dest.path);
-    await library.importReceived(dest.path, meta);
+    final local = await library.importReceived(dest.path, meta);
     final batch = meta['batch'] as int? ?? 1;
     final index = meta['index'] as int? ?? 0;
     if (index == batch - 1) {
       incoming.value = '${batch > 1 ? '$batch morceaux reçus' : '« ${meta['title']} » reçu'} de ${meta['from'] ?? 'l\'autre appareil'}.';
     }
-    return _json(req.response, {'ok': true});
+    return _json(req.response, {'ok': true, 'id': local.id});
   }
 
   Future<void> _receivePlay(HttpRequest req) async {
@@ -713,4 +844,25 @@ class SyncService extends ChangeNotifier {
     if (pos > 0) await audio.seek(Duration(milliseconds: pos));
     incoming.value = 'Lecture lancée depuis ${j['from'] ?? 'l\'autre appareil'}.';
   }
+}
+
+/// Le service de premier plan sert seulement à garder l'appli en vie :
+/// le serveur de synchro tourne dans l'isolate principal.
+@pragma('vm:entry-point')
+void syncServiceCallback() {
+  FlutterForegroundTask.setTaskHandler(_KeepAliveHandler());
+}
+
+class _KeepAliveHandler extends TaskHandler {
+  @override
+  Future<void> onStart(DateTime timestamp, TaskStarter starter) async {}
+
+  @override
+  void onRepeatEvent(DateTime timestamp) {}
+
+  @override
+  Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
+
+  @override
+  void onNotificationPressed() => FlutterForegroundTask.launchApp();
 }
