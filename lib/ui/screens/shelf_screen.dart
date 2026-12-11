@@ -318,18 +318,20 @@ class _ArtistsTab extends StatelessWidget {
           final a = names[i - 1];
           final tracks = groups[a]!;
           final cover = tracks.map((t) => t.coverPath).whereType<String>().firstOrNull;
-          return ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-            leading: ClipOval(
-              child: CoverArt(path: cover, title: a, theme: theme, size: 46),
+          return RowBackdrop(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+              leading: ClipOval(
+                child: CoverArt(path: cover, title: a, theme: theme, size: 46),
+              ),
+              title: Text(a, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
+              subtitle: Text(
+                [if (albumCount[a]! > 0) _plural(albumCount[a]!, 'album'), _plural(tracks.length, 'titre')].join(' · '),
+                style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+              ),
+              onTap: () => Navigator.of(context).push(ArtistScreen.route(a)),
+              onLongPress: () => showListActions(context, lib.tracksOfArtist(a), label: a),
             ),
-            title: Text(a, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
-            subtitle: Text(
-              [if (albumCount[a]! > 0) _plural(albumCount[a]!, 'album'), _plural(tracks.length, 'titre')].join(' · '),
-              style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
-            ),
-            onTap: () => Navigator.of(context).push(ArtistScreen.route(a)),
-            onLongPress: () => showListActions(context, lib.tracksOfArtist(a), label: a),
           );
         },
       ),
@@ -359,64 +361,68 @@ class _PlaylistsTab extends StatelessWidget {
             count: _plural(lists.length, 'playlist'),
             options: const {'created': 'Date de création', 'name': 'Nom', 'count': 'Nombre de titres'},
           ),
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-            leading: Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: theme.paper.withValues(alpha: 0.3)),
+          RowBackdrop(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+              leading: Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: theme.paper.withValues(alpha: 0.3)),
+                ),
+                child: Icon(Icons.add_rounded, color: theme.neon, size: 30),
               ),
-              child: Icon(Icons.add_rounded, color: theme.neon, size: 30),
+              title: Text('Nouvelle playlist', style: theme.body(17)),
+              onTap: () => askPlaylist(context),
             ),
-            title: Text('Nouvelle playlist', style: theme.body(17)),
-            onTap: () => askPlaylist(context),
           ),
           for (final p in lists)
-            ListTile(
-              contentPadding: const EdgeInsets.fromLTRB(14, 0, 0, 0),
-              leading: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: PlaylistCover(
-                  emoji: p.emoji,
-                  name: p.name,
-                  size: 52,
-                  coverPath: lib.playlistTracks(p).firstOrNull?.coverPath,
+            RowBackdrop(
+              child: ListTile(
+                contentPadding: const EdgeInsets.fromLTRB(14, 0, 0, 0),
+                leading: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: PlaylistCover(
+                    emoji: p.emoji,
+                    name: p.name,
+                    size: 52,
+                    coverPath: lib.playlistTracks(p).firstOrNull?.coverPath,
+                  ),
                 ),
-              ),
-              title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
-              subtitle: Text(
-                _plural(p.trackIds.length, 'titre'),
-                style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
-              ),
-              onTap: () => Navigator.of(context).push(SleeveScreen.route('playlist:${p.id}')),
-              trailing: PopupMenuButton<String>(
-                color: const Color(0xFF2A201B),
-                icon: Icon(Icons.more_vert_rounded, color: theme.paper.withValues(alpha: 0.7)),
-                onSelected: (v) async {
-                  final tracks = lib.playlistTracks(p);
-                  final audio = context.read<PlatineAudioHandler>();
-                  switch (v) {
-                    case 'add':
-                      await pickTracksFor(context, p);
-                    case 'shuffle':
-                      await audio.playShuffled(tracks, label: p.name);
-                    case 'queue':
-                      await addToUpNext(context, tracks);
-                    case 'edit':
-                      await askPlaylist(context, existing: p);
-                    case 'delete':
-                      await lib.deletePlaylist(p.id);
-                  }
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'add', child: Text('Ajouter des titres')),
-                  PopupMenuItem(value: 'shuffle', child: Text('Lecture aléatoire')),
-                  PopupMenuItem(value: 'queue', child: Text('Ajouter à la file d\'attente')),
-                  PopupMenuItem(value: 'edit', child: Text('Renommer / changer l\'emoji')),
-                  PopupMenuItem(value: 'delete', child: Text('Supprimer')),
-                ],
+                title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
+                subtitle: Text(
+                  _plural(p.trackIds.length, 'titre'),
+                  style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                ),
+                onTap: () => Navigator.of(context).push(SleeveScreen.route('playlist:${p.id}')),
+                trailing: PopupMenuButton<String>(
+                  color: const Color(0xFF2A201B),
+                  icon: Icon(Icons.more_vert_rounded, color: theme.paper.withValues(alpha: 0.7)),
+                  onSelected: (v) async {
+                    final tracks = lib.playlistTracks(p);
+                    final audio = context.read<PlatineAudioHandler>();
+                    switch (v) {
+                      case 'add':
+                        await pickTracksFor(context, p);
+                      case 'shuffle':
+                        await audio.playShuffled(tracks, label: p.name);
+                      case 'queue':
+                        await addToUpNext(context, tracks);
+                      case 'edit':
+                        await askPlaylist(context, existing: p);
+                      case 'delete':
+                        await lib.deletePlaylist(p.id);
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'add', child: Text('Ajouter des titres')),
+                    PopupMenuItem(value: 'shuffle', child: Text('Lecture aléatoire')),
+                    PopupMenuItem(value: 'queue', child: Text('Ajouter à la file d\'attente')),
+                    PopupMenuItem(value: 'edit', child: Text('Renommer / changer l\'emoji')),
+                    PopupMenuItem(value: 'delete', child: Text('Supprimer')),
+                  ],
+                ),
               ),
             ),
         ],
@@ -456,24 +462,26 @@ class _GroupTab extends StatelessWidget {
             );
           }
           final k = keys[i - 1];
-          return ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-            leading: Icon(folders ? Icons.folder_rounded : Icons.local_offer_rounded, color: theme.neon, size: 34),
-            title: Text(label(k), maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
-            subtitle: Text(
-              folders ? '${_plural(groups[k]!.length, 'titre')} · $k' : _plural(groups[k]!.length, 'titre'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.body(13, color: theme.paper.withValues(alpha: 0.6)),
-            ),
-            onTap: () => Navigator.of(context).push(
-              TrackListScreen.route(
-                label(k),
-                (l) => (folders ? l.folders : l.genres)[k] ?? const [],
-                subtitle: folders ? k : null,
+          return RowBackdrop(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+              leading: Icon(folders ? Icons.folder_rounded : Icons.local_offer_rounded, color: theme.neon, size: 34),
+              title: Text(label(k), maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
+              subtitle: Text(
+                folders ? '${_plural(groups[k]!.length, 'titre')} · $k' : _plural(groups[k]!.length, 'titre'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.body(13, color: theme.paper.withValues(alpha: 0.6)),
               ),
+              onTap: () => Navigator.of(context).push(
+                TrackListScreen.route(
+                  label(k),
+                  (l) => (folders ? l.folders : l.genres)[k] ?? const [],
+                  subtitle: folders ? k : null,
+                ),
+              ),
+              onLongPress: () => showListActions(context, groups[k]!, label: label(k)),
             ),
-            onLongPress: () => showListActions(context, groups[k]!, label: label(k)),
           );
         },
       ),
