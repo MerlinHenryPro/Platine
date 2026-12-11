@@ -11,6 +11,7 @@ class Track {
   String? genre;
   int durationMs;
   String? coverPath; // pochette extraite des tags, en cache local
+  int addedAt; // date d'ajout (ms depuis 1970), pour le tri « Date d'ajout »
 
   Track({
     required this.id,
@@ -24,12 +25,23 @@ class Track {
     this.genre,
     this.durationMs = 0,
     this.coverPath,
-  });
+    int? addedAt,
+  }) : addedAt = addedAt ?? DateTime.now().millisecondsSinceEpoch;
 
   Duration get duration => Duration(milliseconds: durationMs);
 
   /// Un morceau sans album est rangé comme cassette.
   bool get isLoose => album == null || album!.trim().isEmpty;
+
+  /// Identifiant de la pochette d'album qui contient ce morceau (null si cassette).
+  String? get albumSleeveId => isLoose ? null : 'album:$album\u0000${albumArtist ?? artist}';
+
+  /// Dossier du fichier (« Réseau local » pour un morceau d'un autre appareil).
+  String get folder {
+    if (path.startsWith('http')) return 'Réseau local';
+    final i = path.lastIndexOf(RegExp(r'[/\\]'));
+    return i <= 0 ? path : path.substring(0, i);
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -43,6 +55,7 @@ class Track {
         'genre': genre,
         'durationMs': durationMs,
         'coverPath': coverPath,
+        'addedAt': addedAt,
       };
 
   factory Track.fromJson(Map<String, dynamic> j) => Track(
@@ -57,5 +70,6 @@ class Track {
         genre: j['genre'] as String?,
         durationMs: j['durationMs'] as int? ?? 0,
         coverPath: j['coverPath'] as String?,
+        addedAt: j['addedAt'] as int? ?? 0,
       );
 }

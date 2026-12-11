@@ -13,7 +13,12 @@ import '../widgets/sticker.dart';
 import '../widgets/cassette_deck.dart';
 import '../widgets/scrubber.dart';
 import '../widgets/vinyl_disc.dart';
-import 'sleeve_screen.dart' show formatDuration;
+import '../widgets/track_tile.dart' show formatDuration;
+import 'artist_screen.dart';
+import 'lyrics_screen.dart';
+import 'queue_sheet.dart';
+import 'sleeve_screen.dart';
+import 'track_actions.dart';
 
 /// Rotation visuelle pendant la lecture : 1,8 s par tour (aspect d'un 33 tours).
 const double visualSecondsPerTurn = 1.8;
@@ -86,8 +91,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     onPressed: () => setState(() => _cassetteForced = !cassette),
                   ),
                   IconButton(
+                    tooltip: 'Paroles',
+                    icon: Icon(Icons.lyrics_outlined, color: theme.paper),
+                    onPressed: () {
+                      final t = context.read<PlatineAudioHandler>().currentTrack;
+                      if (t != null) Navigator.of(context).push(LyricsScreen.route(t));
+                    },
+                  ),
+                  IconButton(
+                    tooltip: 'File d\'attente',
                     icon: Icon(Icons.queue_music_rounded, color: theme.paper),
-                    onPressed: () => _showQueue(context),
+                    onPressed: () => showQueueSheet(context),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.more_vert_rounded, color: theme.paper),
+                    onPressed: () {
+                      final t = context.read<PlatineAudioHandler>().currentTrack;
+                      if (t != null) showTrackActions(context, t);
+                    },
                   ),
                 ],
               ),
@@ -110,33 +131,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  void _showQueue(BuildContext context) {
-    final audio = context.read<PlatineAudioHandler>();
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (c) => StreamBuilder<List<MediaItem>>(
-        stream: audio.queue,
-        builder: (c, snap) {
-          final q = snap.data ?? const [];
-          final current = audio.player.currentIndex;
-          return ListView.builder(
-            itemCount: q.length,
-            itemBuilder: (c, i) => ListTile(
-              selected: i == current,
-              leading: Icon(i == current ? Icons.album : Icons.music_note),
-              title: Text(q[i].title),
-              subtitle: Text(q[i].artist ?? ''),
-              onTap: () {
-                audio.skipToQueueItem(i);
-                Navigator.pop(c);
-              },
-            ),
-          );
-        },
       ),
     );
   }
@@ -389,9 +383,32 @@ class _ClassicControlsState extends State<ClassicControls> {
                     Text(item?.title ?? 'Aucun disque', maxLines: 1, overflow: TextOverflow.ellipsis,
                         style: theme.display(32)),
                     const SizedBox(height: 2),
-                    Text([item?.artist, item?.album].whereType<String>().join(' · '),
-                        maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: theme.body(17, color: theme.neonAlt)),
+                    // Toucher l'artiste ou l'album ouvre sa fiche.
+                    Builder(builder: (context) {
+                      final t = audio.currentTrack;
+                      final link = theme.body(17, color: theme.neonAlt);
+                      if (t == null) return Text('', style: link);
+                      return Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Flexible(
+                            child: GestureDetector(
+                              onTap: () => Navigator.of(context).push(ArtistScreen.route(t.artist)),
+                              child: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: link),
+                            ),
+                          ),
+                          if (t.albumSleeveId != null) ...[
+                            Text(' · ', style: link),
+                            Flexible(
+                              child: GestureDetector(
+                                onTap: () => Navigator.of(context).push(SleeveScreen.route(t.albumSleeveId!)),
+                                child: Text(t.album!, maxLines: 1, overflow: TextOverflow.ellipsis, style: link),
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    }),
                   ],
                 );
               },
