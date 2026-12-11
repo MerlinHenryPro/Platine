@@ -105,11 +105,14 @@ class SleeveOnShelf extends StatelessWidget {
                 Positioned.fill(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(colors: [
-                        Colors.white.withValues(alpha: 0.12),
-                        Colors.transparent,
-                        Colors.black.withValues(alpha: 0.25),
-                      ], stops: const [0, 0.25, 1]),
+                      gradient: LinearGradient(
+                        colors: [
+                          Colors.white.withValues(alpha: 0.12),
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: 0.25),
+                        ],
+                        stops: const [0, 0.25, 1],
+                      ),
                     ),
                   ),
                 ),
@@ -121,4 +124,3 @@ class SleeveOnShelf extends StatelessWidget {
     );
   }
 }
-

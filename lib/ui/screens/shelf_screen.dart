@@ -11,6 +11,7 @@ import '../widgets/cassette.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/shelf_row.dart';
+import '../widgets/sort_bar.dart';
 import '../widgets/sticker.dart';
 import '../widgets/track_tile.dart';
 import '../widgets/wood_shelf.dart';
@@ -22,6 +23,7 @@ import 'sleeve_screen.dart';
 import 'sync_screen.dart';
 import 'track_actions.dart';
 import 'track_list_screen.dart';
+import 'track_picker_screen.dart';
 import 'youtube_screen.dart';
 
 /// Écran principal, organisé en onglets comme Samsung Music :
@@ -37,13 +39,14 @@ class ShelfScreen extends StatefulWidget {
 const _tabs = ['Titres', 'Albums', 'Artistes', 'Playlists', 'Dossiers', 'Genres'];
 
 class _ShelfScreenState extends State<ShelfScreen> with SingleTickerProviderStateMixin {
-  late final TabController _tab = TabController(
-    length: _tabs.length,
-    vsync: this,
-    initialIndex: (context.read<LibraryService>().pref<int>('tab') ?? 1).clamp(0, _tabs.length - 1),
-  )..addListener(() {
-      if (!_tab.indexIsChanging) context.read<LibraryService>().setPref('tab', _tab.index);
-    });
+  late final TabController _tab =
+      TabController(
+        length: _tabs.length,
+        vsync: this,
+        initialIndex: (context.read<LibraryService>().pref<int>('tab') ?? 1).clamp(0, _tabs.length - 1),
+      )..addListener(() {
+        if (!_tab.indexIsChanging) context.read<LibraryService>().setPref('tab', _tab.index);
+      });
 
   @override
   void dispose() {
@@ -114,7 +117,9 @@ class _Header extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 8, 4, 2),
       child: Row(
         children: [
-          Expanded(child: Text('Ma collection', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.display(30))),
+          Expanded(
+            child: Text('Ma collection', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.display(30)),
+          ),
           IconButton(
             tooltip: 'Rechercher',
             icon: Icon(Icons.search_rounded, color: theme.paper),
@@ -158,87 +163,6 @@ class _Header extends StatelessWidget {
   }
 }
 
-// ---------- Tri ----------
-
-String _norm(String? s) => (s ?? '').toLowerCase().trim();
-
-/// Tri d'un onglet : clé choisie + sens, mémorisés dans les préférences.
-class _Sort {
-  final String key;
-  final bool desc;
-  const _Sort(this.key, this.desc);
-
-  static _Sort of(LibraryService lib, String tab, String def) =>
-      _Sort(lib.pref<String>('sort.$tab') ?? def, lib.pref<bool>('desc.$tab') ?? false);
-
-  List<T> apply<T>(List<T> list, Map<String, Comparable<Object?> Function(T)> keys) {
-    final k = keys[key] ?? keys.values.first;
-    list.sort((a, b) {
-      final r = k(a).compareTo(k(b));
-      return desc ? -r : r;
-    });
-    return list;
-  }
-}
-
-/// Barre au-dessus d'une liste : nombre d'éléments, action, menu de tri.
-class _SortBar extends StatelessWidget {
-  final String tab;
-  final String count;
-  final Map<String, String> options; // clé → libellé
-  final String def;
-  final Widget? action;
-  const _SortBar({required this.tab, required this.count, required this.options, required this.def, this.action});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.read<PlatineTheme>();
-    final lib = context.read<LibraryService>();
-    final sort = _Sort.of(lib, tab, def);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
-      child: Row(
-        children: [
-          ?action,
-          if (action != null) const SizedBox(width: 10),
-          Expanded(
-            child: Text(count, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: theme.body(14, color: theme.paper.withValues(alpha: 0.6))),
-          ),
-          PopupMenuButton<String>(
-            color: const Color(0xFF2A201B),
-            tooltip: 'Trier',
-            onSelected: (k) async {
-              if (k == '_desc') {
-                await lib.setPref('desc.$tab', !sort.desc);
-              } else {
-                await lib.setPref('sort.$tab', k);
-              }
-            },
-            itemBuilder: (_) => [
-              for (final e in options.entries)
-                CheckedPopupMenuItem(value: e.key, checked: sort.key == e.key, child: Text(e.value)),
-              const PopupMenuDivider(),
-              CheckedPopupMenuItem(value: '_desc', checked: sort.desc, child: const Text('Ordre décroissant')),
-            ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(options[sort.key] ?? options.values.first, style: theme.body(14, weight: FontWeight.w600)),
-                  const SizedBox(width: 4),
-                  Icon(sort.desc ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, size: 16, color: theme.paper),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 String _plural(int n, String word) => '$n $word${n > 1 ? 's' : ''}';
 
 // ---------- Onglets ----------
@@ -251,46 +175,68 @@ class _TracksTab extends StatelessWidget {
     final theme = context.read<PlatineTheme>();
     final lib = context.watch<LibraryService>();
     final audio = context.read<PlatineAudioHandler>();
-    final tracks = _Sort.of(lib, 'tracks', 'title').apply<Track>(lib.tracks, {
-      'title': (t) => _norm(t.title),
-      'artist': (t) => '${_norm(t.artist)}\u0000${_norm(t.album)}\u0000${(t.trackNumber ?? 999).toString().padLeft(4, '0')}',
-      'album': (t) => '${_norm(t.album)}\u0000${(t.trackNumber ?? 999).toString().padLeft(4, '0')}',
-      'added': (t) => t.addedAt,
-      'year': (t) => t.year ?? 0,
-      'duration': (t) => t.durationMs,
-    });
-    return ListPanel(
-      child: ListView.builder(
-        padding: const EdgeInsets.only(bottom: 90),
-        itemCount: tracks.length + 1,
-        itemBuilder: (context, i) {
-          if (i == 0) {
-            return _SortBar(
-              tab: 'tracks',
-              def: 'title',
-              count: _plural(tracks.length, 'titre'),
-              options: const {
-                'title': 'Titre',
-                'artist': 'Artiste',
-                'album': 'Album',
-                'added': 'Date d\'ajout',
-                'year': 'Année',
-                'duration': 'Durée',
-              },
-              action: TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: theme.neon),
-                onPressed: () => audio.playShuffled(tracks, label: 'Tous les titres'),
-                icon: const Icon(Icons.shuffle_rounded),
-                label: const Text('Lecture aléatoire'),
-              ),
-            );
-          }
-          return TrackTile(
-            track: tracks[i - 1],
-            onTap: () => audio.playTracks(tracks, startIndex: i - 1, label: 'Tous les titres'),
-          );
-        },
-      ),
+    final tracks = sortTracks(lib, 'tracks', lib.tracks);
+    final width = MediaQuery.sizeOf(context).width;
+    final cols = width < 500 ? 2 : (width / 190).floor().clamp(3, 10);
+    final cassetteW = (width - 24 - (cols - 1) * 12) / cols;
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: SortBar(
+            tab: 'tracks',
+            def: 'title',
+            count: _plural(tracks.length, 'titre'),
+            options: trackSortLabels,
+            action: TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: theme.neon),
+              onPressed: () => audio.playShuffled(tracks, label: 'Tous les titres'),
+              icon: const Icon(Icons.shuffle_rounded),
+              label: const Text('Lecture aléatoire'),
+            ),
+          ),
+        ),
+        // Les titres en cassettes, la pochette collée sur l'étiquette.
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 110),
+          sliver: SliverGrid.builder(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: cols,
+              mainAxisSpacing: 14,
+              crossAxisSpacing: 12,
+              childAspectRatio: 1 / 0.63,
+            ),
+            itemCount: tracks.length,
+            itemBuilder: (context, i) {
+              final t = tracks[i];
+              return GestureDetector(
+                onTap: () => audio.playTracks(tracks, startIndex: i, label: 'Tous les titres'),
+                onLongPress: () => showTrackActions(context, t),
+                child: Stack(
+                  children: [
+                    CassetteTape(
+                      title: t.title,
+                      artist: t.artist,
+                      coverPath: t.coverPath,
+                      theme: theme,
+                      width: cassetteW,
+                    ),
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Options',
+                        icon: Icon(Icons.more_vert_rounded, size: 20, color: theme.ink.withValues(alpha: 0.7)),
+                        onPressed: () => showTrackActions(context, t),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
@@ -302,29 +248,20 @@ class _AlbumsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.read<PlatineTheme>();
     final lib = context.watch<LibraryService>();
-    final albums = _Sort.of(lib, 'albums', 'artist').apply<Sleeve>(lib.albums, {
-      'title': (s) => _norm(s.title),
-      'artist': (s) => '${_norm(s.subtitle)}\u0000${(s.year ?? 0).toString().padLeft(4, '0')}\u0000${_norm(s.title)}',
-      'year': (s) => s.year ?? 0,
-      'added': (s) => s.addedAt,
-      'count': (s) => s.tracks.length,
-    });
+    final albums = SortSpec.of(lib, 'albums', 'artist').apply<Sleeve>(lib.albums, albumSortKeys);
     final cassettes = lib.cassettes;
     final (size, per) = shelfLayout(MediaQuery.sizeOf(context).width);
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
-          child: _SortBar(
+          child: SortBar(
             tab: 'albums',
             def: 'artist',
-            count: [_plural(albums.length, 'album'), if (cassettes.isNotEmpty) _plural(cassettes.length, 'single')].join(' · '),
-            options: const {
-              'title': 'Titre',
-              'artist': 'Artiste',
-              'year': 'Année',
-              'added': 'Date d\'ajout',
-              'count': 'Nombre de titres',
-            },
+            count: [
+              _plural(albums.length, 'album'),
+              if (cassettes.isNotEmpty) _plural(cassettes.length, 'single'),
+            ].join(' · '),
+            options: albumSortLabels,
           ),
         ),
         SliverList.builder(
@@ -339,7 +276,9 @@ class _AlbumsTab extends StatelessWidget {
               child: Sticker('Singles', theme: theme),
             ),
           ),
-          SliverToBoxAdapter(child: _CassetteBox(theme: theme, tracks: cassettes)),
+          SliverToBoxAdapter(
+            child: _CassetteBox(theme: theme, tracks: cassettes),
+          ),
         ],
         const SliverToBoxAdapter(child: SizedBox(height: 120)),
       ],
@@ -358,8 +297,8 @@ class _ArtistsTab extends StatelessWidget {
     final albumCount = <String, int>{
       for (final e in groups.entries) e.key: e.value.where((t) => !t.isLoose).map((t) => t.album).toSet().length,
     };
-    final names = _Sort.of(lib, 'artists', 'name').apply<String>(groups.keys.toList(), {
-      'name': (a) => _norm(a),
+    final names = SortSpec.of(lib, 'artists', 'name').apply<String>(groups.keys.toList(), {
+      'name': (a) => normSort(a),
       'count': (a) => groups[a]!.length,
       'albums': (a) => albumCount[a]!,
     });
@@ -369,7 +308,7 @@ class _ArtistsTab extends StatelessWidget {
         itemCount: names.length + 1,
         itemBuilder: (context, i) {
           if (i == 0) {
-            return _SortBar(
+            return SortBar(
               tab: 'artists',
               def: 'name',
               count: _plural(names.length, 'artiste'),
@@ -381,7 +320,9 @@ class _ArtistsTab extends StatelessWidget {
           final cover = tracks.map((t) => t.coverPath).whereType<String>().firstOrNull;
           return ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-            leading: ClipOval(child: CoverArt(path: cover, title: a, theme: theme, size: 46)),
+            leading: ClipOval(
+              child: CoverArt(path: cover, title: a, theme: theme, size: 46),
+            ),
             title: Text(a, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
             subtitle: Text(
               [if (albumCount[a]! > 0) _plural(albumCount[a]!, 'album'), _plural(tracks.length, 'titre')].join(' · '),
@@ -403,8 +344,8 @@ class _PlaylistsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.read<PlatineTheme>();
     final lib = context.watch<LibraryService>();
-    final lists = _Sort.of(lib, 'playlists', 'created').apply<Playlist>(lib.playlists.toList(), {
-      'name': (p) => _norm(p.name),
+    final lists = SortSpec.of(lib, 'playlists', 'created').apply<Playlist>(lib.playlists.toList(), {
+      'name': (p) => normSort(p.name),
       'created': (p) => p.createdAt,
       'count': (p) => p.trackIds.length,
     });
@@ -412,7 +353,7 @@ class _PlaylistsTab extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.only(bottom: 90),
         children: [
-          _SortBar(
+          SortBar(
             tab: 'playlists',
             def: 'created',
             count: _plural(lists.length, 'playlist'),
@@ -438,11 +379,17 @@ class _PlaylistsTab extends StatelessWidget {
               leading: ClipRRect(
                 borderRadius: BorderRadius.circular(6),
                 child: PlaylistCover(
-                    emoji: p.emoji, name: p.name, size: 52, coverPath: lib.playlistTracks(p).firstOrNull?.coverPath),
+                  emoji: p.emoji,
+                  name: p.name,
+                  size: 52,
+                  coverPath: lib.playlistTracks(p).firstOrNull?.coverPath,
+                ),
               ),
               title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
-              subtitle: Text(_plural(p.trackIds.length, 'titre'),
-                  style: theme.body(14, color: theme.paper.withValues(alpha: 0.6))),
+              subtitle: Text(
+                _plural(p.trackIds.length, 'titre'),
+                style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+              ),
               onTap: () => Navigator.of(context).push(SleeveScreen.route('playlist:${p.id}')),
               trailing: PopupMenuButton<String>(
                 color: const Color(0xFF2A201B),
@@ -451,6 +398,8 @@ class _PlaylistsTab extends StatelessWidget {
                   final tracks = lib.playlistTracks(p);
                   final audio = context.read<PlatineAudioHandler>();
                   switch (v) {
+                    case 'add':
+                      await pickTracksFor(context, p);
                     case 'shuffle':
                       await audio.playShuffled(tracks, label: p.name);
                     case 'queue':
@@ -462,6 +411,7 @@ class _PlaylistsTab extends StatelessWidget {
                   }
                 },
                 itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'add', child: Text('Ajouter des titres')),
                   PopupMenuItem(value: 'shuffle', child: Text('Lecture aléatoire')),
                   PopupMenuItem(value: 'queue', child: Text('Ajouter à la file d\'attente')),
                   PopupMenuItem(value: 'edit', child: Text('Renommer / changer l\'emoji')),
@@ -487,17 +437,18 @@ class _GroupTab extends StatelessWidget {
     final folders = kind == 'folders';
     final groups = folders ? lib.folders : lib.genres;
     String label(String k) => folders ? k.split(RegExp(r'[/\\]')).last : k;
-    final keys = _Sort.of(lib, kind, 'name').apply<String>(groups.keys.toList(), {
-      'name': (k) => _norm(label(k)),
-      'count': (k) => groups[k]!.length,
-    });
+    final keys = SortSpec.of(
+      lib,
+      kind,
+      'name',
+    ).apply<String>(groups.keys.toList(), {'name': (k) => normSort(label(k)), 'count': (k) => groups[k]!.length});
     return ListPanel(
       child: ListView.builder(
         padding: const EdgeInsets.only(bottom: 90),
         itemCount: keys.length + 1,
         itemBuilder: (context, i) {
           if (i == 0) {
-            return _SortBar(
+            return SortBar(
               tab: kind,
               def: 'name',
               count: _plural(keys.length, folders ? 'dossier' : 'genre'),
@@ -515,11 +466,13 @@ class _GroupTab extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: theme.body(13, color: theme.paper.withValues(alpha: 0.6)),
             ),
-            onTap: () => Navigator.of(context).push(TrackListScreen.route(
-              label(k),
-              (l) => (folders ? l.folders : l.genres)[k] ?? const [],
-              subtitle: folders ? k : null,
-            )),
+            onTap: () => Navigator.of(context).push(
+              TrackListScreen.route(
+                label(k),
+                (l) => (folders ? l.folders : l.genres)[k] ?? const [],
+                subtitle: folders ? k : null,
+              ),
+            ),
             onLongPress: () => showListActions(context, groups[k]!, label: label(k)),
           );
         },
@@ -545,7 +498,11 @@ class _CassetteBox extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color.lerp(theme.cardboard, Colors.white, 0.08)!, theme.cardboard, Color.lerp(theme.cardboard, Colors.black, 0.2)!],
+          colors: [
+            Color.lerp(theme.cardboard, Colors.white, 0.08)!,
+            theme.cardboard,
+            Color.lerp(theme.cardboard, Colors.black, 0.2)!,
+          ],
         ),
         borderRadius: BorderRadius.circular(4),
         boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 18, offset: Offset(0, 8))],
@@ -566,7 +523,13 @@ class _CassetteBox extends StatelessWidget {
                   onLongPress: () => showTrackActions(context, t),
                   child: Transform.rotate(
                     angle: ((t.id.hashCode % 7) - 3) * 0.02,
-                    child: CassetteTape(title: t.title, artist: t.artist, theme: theme, width: w),
+                    child: CassetteTape(
+                      title: t.title,
+                      artist: t.artist,
+                      coverPath: t.coverPath,
+                      theme: theme,
+                      width: w,
+                    ),
                   ),
                 ),
             ],
@@ -592,8 +555,7 @@ class _EmptyShop extends StatelessWidget {
           children: [
             Text('Les étagères sont vides', textAlign: TextAlign.center, style: theme.display(30)),
             const SizedBox(height: 18),
-            Text('Ajoute ta musique pour remplir la collection.',
-                textAlign: TextAlign.center, style: theme.body(18)),
+            Text('Ajoute ta musique pour remplir la collection.', textAlign: TextAlign.center, style: theme.body(18)),
             const SizedBox(height: 18),
             WoodPlank(theme: theme),
             const SizedBox(height: 10),
@@ -602,8 +564,16 @@ class _EmptyShop extends StatelessWidget {
               runSpacing: 8,
               alignment: WrapAlignment.center,
               children: [
-                FilledButton.icon(onPressed: lib.pickFolder, icon: const Icon(Icons.folder_open), label: const Text('Un dossier')),
-                OutlinedButton.icon(onPressed: lib.pickFiles, icon: const Icon(Icons.library_music), label: const Text('Des fichiers')),
+                FilledButton.icon(
+                  onPressed: lib.pickFolder,
+                  icon: const Icon(Icons.folder_open),
+                  label: const Text('Un dossier'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: lib.pickFiles,
+                  icon: const Icon(Icons.library_music),
+                  label: const Text('Des fichiers'),
+                ),
                 OutlinedButton.icon(
                   onPressed: () => Navigator.of(context).push(YoutubeScreen.route()),
                   icon: const Icon(Icons.download_rounded),
@@ -621,4 +591,3 @@ class _EmptyShop extends StatelessWidget {
     );
   }
 }
-

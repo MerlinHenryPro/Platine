@@ -139,20 +139,11 @@ class PlaylistCover extends StatelessWidget {
   }
 }
 
-/// Fond sombre et chaud posé sur le mur, pour que les listes restent lisibles.
+/// Conteneur des listes, posé directement sur le mur (sans fond).
 class ListPanel extends StatelessWidget {
   final Widget child;
   const ListPanel({super.key, required this.child});
 
   @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.fromLTRB(8, 0, 8, 0),
-    decoration: BoxDecoration(
-      color: const Color(0xFF1E1714).withValues(alpha: 0.93),
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-      boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 14, offset: Offset(0, 4))],
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: child,
-  );
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: child);
 }

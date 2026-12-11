@@ -379,7 +379,12 @@ Future<void> askNewPlaylist(BuildContext context) async {
 }
 
 /// Actions sur une liste entière (album, artiste, dossier…).
-Future<void> showListActions(BuildContext context, List<Track> tracks, {required String label}) async {
+Future<void> showListActions(
+  BuildContext context,
+  List<Track> tracks, {
+  required String label,
+  VoidCallback? onAddTracks,
+}) async {
   final audio = context.read<PlatineAudioHandler>();
   await showModalBottomSheet<void>(
     context: context,
@@ -388,6 +393,15 @@ Future<void> showListActions(BuildContext context, List<Track> tracks, {required
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (onAddTracks != null)
+            ListTile(
+              leading: const Icon(Icons.add_rounded),
+              title: const Text('Ajouter des titres à cette playlist'),
+              onTap: () {
+                Navigator.pop(c);
+                onAddTracks();
+              },
+            ),
           ListTile(
             leading: const Icon(Icons.shuffle_rounded),
             title: const Text('Lecture aléatoire'),
@@ -406,7 +420,7 @@ Future<void> showListActions(BuildContext context, List<Track> tracks, {required
           ),
           ListTile(
             leading: const Icon(Icons.playlist_add_rounded),
-            title: const Text('Ajouter à une playlist'),
+            title: Text(onAddTracks != null ? 'Copier dans une autre playlist' : 'Ajouter à une playlist'),
             onTap: () {
               Navigator.pop(c);
               addToPlaylistFlow(context, tracks);

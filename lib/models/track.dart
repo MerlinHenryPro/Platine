@@ -34,7 +34,10 @@ class Track {
   bool get isLoose => album == null || album!.trim().isEmpty;
 
   /// Identifiant de la pochette d'album qui contient ce morceau (null si cassette).
-  String? get albumSleeveId => isLoose ? null : 'album:$album\u0000${albumArtist ?? artist}';
+  String? get albumSleeveId => isLoose ? null : 'album:${albumKey(album!)}';
+
+  /// Clé de regroupement en album : le nom seul, sans casse ni espaces superflus.
+  static String albumKey(String album) => album.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
   /// Dossier du fichier (« Réseau local » pour un morceau d'un autre appareil).
   String get folder {
@@ -44,32 +47,32 @@ class Track {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'path': path,
-        'title': title,
-        'artist': artist,
-        'album': album,
-        'albumArtist': albumArtist,
-        'trackNumber': trackNumber,
-        'year': year,
-        'genre': genre,
-        'durationMs': durationMs,
-        'coverPath': coverPath,
-        'addedAt': addedAt,
-      };
+    'id': id,
+    'path': path,
+    'title': title,
+    'artist': artist,
+    'album': album,
+    'albumArtist': albumArtist,
+    'trackNumber': trackNumber,
+    'year': year,
+    'genre': genre,
+    'durationMs': durationMs,
+    'coverPath': coverPath,
+    'addedAt': addedAt,
+  };
 
   factory Track.fromJson(Map<String, dynamic> j) => Track(
-        id: j['id'] as String,
-        path: j['path'] as String,
-        title: j['title'] as String? ?? 'Sans titre',
-        artist: j['artist'] as String? ?? 'Artiste inconnu',
-        album: j['album'] as String?,
-        albumArtist: j['albumArtist'] as String?,
-        trackNumber: j['trackNumber'] as int?,
-        year: j['year'] as int?,
-        genre: j['genre'] as String?,
-        durationMs: j['durationMs'] as int? ?? 0,
-        coverPath: j['coverPath'] as String?,
-        addedAt: j['addedAt'] as int? ?? 0,
-      );
+    id: j['id'] as String,
+    path: j['path'] as String,
+    title: j['title'] as String? ?? 'Sans titre',
+    artist: j['artist'] as String? ?? 'Artiste inconnu',
+    album: j['album'] as String?,
+    albumArtist: j['albumArtist'] as String?,
+    trackNumber: j['trackNumber'] as int?,
+    year: j['year'] as int?,
+    genre: j['genre'] as String?,
+    durationMs: j['durationMs'] as int? ?? 0,
+    coverPath: j['coverPath'] as String?,
+    addedAt: j['addedAt'] as int? ?? 0,
+  );
 }
