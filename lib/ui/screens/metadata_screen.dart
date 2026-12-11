@@ -1,0 +1,386 @@
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../models/track.dart';
+import '../../services/library_service.dart';
+import '../../services/metadata_service.dart';
+import '../../theme/platine_theme.dart';
+import '../widgets/brick_wall.dart';
+import '../widgets/cover_art.dart';
+
+/// Édition des infos d'un morceau, ou d'un album entier (plusieurs morceaux) :
+/// saisie manuelle, recherche en ligne, choix de la pochette.
+class MetadataScreen extends StatefulWidget {
+  final List<String> trackIds;
+  const MetadataScreen({super.key, required this.trackIds});
+
+  static Route<void> route(List<Track> tracks) =>
+      MaterialPageRoute(builder: (_) => MetadataScreen(trackIds: tracks.map((t) => t.id).toList()));
+
+  @override
+  State<MetadataScreen> createState() => _MetadataScreenState();
+}
+
+class _MetadataScreenState extends State<MetadataScreen> {
+  late final List<Track> _tracks;
+  bool get _albumMode => _tracks.length > 1;
+
+  final _title = TextEditingController();
+  final _artist = TextEditingController();
+  final _album = TextEditingController();
+  final _albumArtist = TextEditingController();
+  final _trackNo = TextEditingController();
+  final _year = TextEditingController();
+  final _genre = TextEditingController();
+
+  Uint8List? _newCover;
+  bool _removeCover = false;
+  bool _writeToFile = true;
+  bool _saving = false;
+
+  bool _searching = false;
+  String? _searchError;
+  List<MetadataCandidate>? _results;
+  String? _applyingUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final lib = context.read<LibraryService>();
+    _tracks = widget.trackIds.map(lib.byId).whereType<Track>().toList();
+    if (_tracks.isEmpty) return;
+    final t = _tracks.first;
+    _title.text = t.title;
+    _artist.text = t.artist == 'Artiste inconnu' ? '' : t.artist;
+    _album.text = t.album ?? '';
+    _albumArtist.text = t.albumArtist ?? '';
+    _trackNo.text = t.trackNumber?.toString() ?? '';
+    _year.text = t.year?.toString() ?? '';
+    _genre.text = t.genre ?? '';
+    if (_albumMode && _albumArtist.text.isEmpty) _albumArtist.text = _artist.text;
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_title, _artist, _album, _albumArtist, _trackNo, _year, _genre]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String? get _currentCoverPath => _removeCover ? null : _tracks.firstOrNull?.coverPath;
+
+  // ---------- Pochette ----------
+
+  Future<void> _pickCover() async {
+    final res = await FilePicker.pickFiles(type: FileType.image);
+    final f = res.firstOrNull;
+    if (f == null) return;
+    final bytes = await f.readAsBytes();
+    setState(() {
+      _newCover = bytes;
+      _removeCover = false;
+    });
+  }
+
+  // ---------- Recherche en ligne ----------
+
+  Future<void> _search() async {
+    final lib = context.read<LibraryService>();
+    var title = _albumMode ? _album.text.trim() : _title.text.trim();
+    var artist = (_albumMode ? _albumArtist.text : _artist.text).trim();
+    if (artist.isEmpty && !_albumMode) {
+      final g = MetadataService.guess(title);
+      title = g.title;
+      artist = g.artist ?? '';
+    }
+    if (_albumMode) {
+      // Pour un album, on cherche par son premier morceau dans cet album.
+      final t = _tracks.first;
+      title = t.title;
+      artist = (_albumArtist.text.isNotEmpty ? _albumArtist.text : t.artist).trim();
+    }
+    setState(() {
+      _searching = true;
+      _searchError = null;
+      _results = null;
+    });
+    try {
+      final r = await lib.metadata.search(
+        title: title,
+        artist: artist.isEmpty ? null : artist,
+        album: _album.text.trim().isEmpty ? null : _album.text.trim(),
+        durationMs: _albumMode ? null : _tracks.first.durationMs,
+      );
+      setState(() {
+        _results = r.take(12).toList();
+        if (r.isEmpty) _searchError = 'Rien trouvé. Corrige le titre ou l\'artiste puis réessaie.';
+      });
+    } catch (e) {
+      setState(() => _searchError = 'Recherche impossible (pas de réseau ?)');
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  Future<void> _apply(MetadataCandidate c) async {
+    setState(() {
+      if (!_albumMode) {
+        _title.text = c.title;
+        _artist.text = c.artist;
+        if (c.trackNumber != null) _trackNo.text = '${c.trackNumber}';
+      }
+      if (c.album != null) _album.text = c.album!;
+      _albumArtist.text = c.albumArtist ?? (_albumMode ? c.artist : '');
+      if (c.year != null) _year.text = '${c.year}';
+      if (c.genre != null) _genre.text = c.genre!;
+      _applyingUrl = c.coverUrls.firstOrNull;
+    });
+    if (c.coverUrls.isNotEmpty) {
+      final bytes = await context.read<LibraryService>().metadata.downloadCover(c.coverUrls);
+      if (!mounted) return;
+      setState(() {
+        if (bytes != null) {
+          _newCover = bytes;
+          _removeCover = false;
+        }
+        _applyingUrl = null;
+      });
+      if (bytes == null) _snack('Pas de pochette disponible pour cette proposition.');
+    }
+  }
+
+  // ---------- Enregistrer ----------
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    final lib = context.read<LibraryService>();
+    final err = await lib.editTracks(
+      _tracks,
+      title: _albumMode ? null : _title.text,
+      artist: _albumMode ? null : _artist.text,
+      album: _album.text,
+      albumArtist: _albumArtist.text,
+      trackNumber: _albumMode ? null : _trackNo.text,
+      year: _year.text,
+      genre: _genre.text,
+      coverBytes: _newCover,
+      removeCover: _removeCover,
+      writeToFile: _writeToFile,
+    );
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (err != null) _snack(err);
+    Navigator.pop(context);
+  }
+
+  void _snack(String msg) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 5)));
+
+  // ---------- Interface ----------
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.read<PlatineTheme>();
+    if (_tracks.isEmpty) {
+      return const Scaffold(body: Center(child: Text('Morceau introuvable')));
+    }
+    final card = BoxDecoration(
+      color: const Color(0xFF221A16).withValues(alpha: 0.92),
+      borderRadius: BorderRadius.circular(16),
+    );
+    final muted = theme.paper.withValues(alpha: 0.6);
+
+    Widget field(TextEditingController c, String label, {TextInputType? type, int flex = 1}) => Expanded(
+          flex: flex,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: TextField(
+              controller: c,
+              keyboardType: type,
+              style: theme.body(16),
+              decoration: InputDecoration(
+                labelText: label,
+                labelStyle: theme.body(14, color: muted),
+                isDense: true,
+                border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+              ),
+            ),
+          ),
+        );
+
+    final coverWidget = _newCover != null
+        ? Image.memory(_newCover!, width: 120, height: 120, fit: BoxFit.cover)
+        : CoverArt(path: _currentCoverPath, title: _album.text.isEmpty ? _title.text : _album.text, theme: theme, size: 120);
+
+    return Scaffold(
+      body: BrickWall(
+        theme: theme,
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    icon: Icon(Icons.arrow_back_rounded, color: theme.paper),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                  Expanded(
+                    child: Text(
+                      _albumMode ? 'Infos de l\'album' : 'Infos du morceau',
+                      style: theme.display(26),
+                    ),
+                  ),
+                  FilledButton(
+                    onPressed: _saving ? null : _save,
+                    child: _saving
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Text('Enregistrer'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                decoration: card,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ClipRRect(borderRadius: BorderRadius.circular(6), child: coverWidget),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Pochette', style: theme.body(15, color: muted)),
+                              const SizedBox(height: 6),
+                              OutlinedButton.icon(
+                                onPressed: _pickCover,
+                                icon: const Icon(Icons.image_outlined, size: 18),
+                                label: const Text('Choisir une image'),
+                              ),
+                              if (_newCover != null || _currentCoverPath != null)
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    _newCover = null;
+                                    _removeCover = true;
+                                  }),
+                                  child: const Text('Retirer la pochette'),
+                                ),
+                              if (_albumMode)
+                                Text('${_tracks.length} morceaux seront modifiés',
+                                    style: theme.body(13, color: muted)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    if (!_albumMode) ...[
+                      Row(children: [field(_title, 'Titre')]),
+                      Row(children: [field(_artist, 'Artiste')]),
+                    ],
+                    Row(children: [field(_album, 'Album (vide = cassette)')]),
+                    Row(children: [field(_albumArtist, 'Artiste de l\'album')]),
+                    Row(children: [
+                      if (!_albumMode) field(_trackNo, 'N° piste', type: TextInputType.number),
+                      field(_year, 'Année', type: TextInputType.number),
+                      field(_genre, 'Genre', flex: 2),
+                    ]),
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _writeToFile,
+                      onChanged: (v) => setState(() => _writeToFile = v),
+                      title: Text('Écrire aussi dans le fichier', style: theme.body(15)),
+                      subtitle: Text('Les autres lecteurs verront les mêmes infos (MP3, MP4/M4A, FLAC).',
+                          style: theme.body(13, color: muted)),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                decoration: card,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: Text('Remplissage automatique', style: theme.display(20))),
+                        FilledButton.tonalIcon(
+                          onPressed: _searching ? null : _search,
+                          icon: const Icon(Icons.travel_explore_rounded, size: 18),
+                          label: const Text('Chercher en ligne'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Cherche dans MusicBrainz et iTunes à partir des champs ci-dessus. '
+                      'Touche une proposition pour remplir le formulaire, puis enregistre.',
+                      style: theme.body(13, color: muted),
+                    ),
+                    if (_searching)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 16),
+                        child: Center(child: CircularProgressIndicator()),
+                      ),
+                    if (_searchError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(_searchError!, style: theme.body(14, color: Colors.orangeAccent)),
+                      ),
+                    for (final c in _results ?? const <MetadataCandidate>[])
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(vertical: 2),
+                        onTap: _applyingUrl != null ? null : () => _apply(c),
+                        leading: ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: SizedBox(
+                            width: 52,
+                            height: 52,
+                            child: c.coverThumbUrl == null
+                                ? Container(color: theme.woodDark, child: const Icon(Icons.album))
+                                : Image.network(
+                                    c.coverThumbUrl!,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) =>
+                                        Container(color: theme.woodDark, child: const Icon(Icons.album)),
+                                  ),
+                          ),
+                        ),
+                        title: Text('${c.title} · ${c.artist}',
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(15)),
+                        subtitle: Text(
+                          [
+                            if (c.album != null) c.album!,
+                            if (c.year != null) '${c.year}',
+                            c.source,
+                          ].join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.body(13, color: muted),
+                        ),
+                        trailing: _applyingUrl != null && _applyingUrl == c.coverUrls.firstOrNull
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : null,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

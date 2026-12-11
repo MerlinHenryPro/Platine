@@ -14,6 +14,7 @@ import '../widgets/cover_art.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/sticker.dart';
 import '../widgets/wood_shelf.dart';
+import 'metadata_screen.dart';
 import 'player_screen.dart';
 import 'settings_screen.dart';
 import 'sync_screen.dart';
@@ -349,7 +350,7 @@ class _EmptyShop extends StatelessWidget {
   }
 }
 
-/// Appui long sur un morceau : l'ajouter à une playlist ou le retirer.
+/// Appui long sur un morceau : modifier ses infos, l'ajouter à une playlist ou le retirer.
 Future<void> showTrackActions(BuildContext context, Track t) async {
   final lib = context.read<LibraryService>();
   await showModalBottomSheet<void>(
@@ -360,6 +361,15 @@ Future<void> showTrackActions(BuildContext context, Track t) async {
         children: [
           ListTile(title: Text(t.title), subtitle: Text(t.artist)),
           const Divider(),
+          ListTile(
+            leading: const Icon(Icons.edit_note_rounded),
+            title: const Text('Modifier les infos'),
+            subtitle: const Text('Titre, artiste, album, pochette, recherche en ligne'),
+            onTap: () {
+              Navigator.pop(c);
+              Navigator.of(context).push(MetadataScreen.route([t]));
+            },
+          ),
           for (final p in lib.playlists)
             ListTile(
               leading: const Icon(Icons.playlist_add),

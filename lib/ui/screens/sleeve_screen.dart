@@ -9,6 +9,7 @@ import '../widgets/brick_wall.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/vinyl_disc.dart';
+import 'metadata_screen.dart';
 import 'player_screen.dart';
 import 'shelf_screen.dart';
 
@@ -70,6 +71,18 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                       onPressed: () => Navigator.pop(context),
                     ),
                     const Spacer(),
+                    if (sleeve.kind == SleeveKind.album)
+                      IconButton(
+                        tooltip: 'Modifier les infos de l\'album',
+                        icon: Icon(Icons.edit_note_rounded, color: theme.paper),
+                        onPressed: () async {
+                          await Navigator.of(context).push(MetadataScreen.route(sleeve.tracks));
+                          // Album renommé : l'ancienne pochette n'existe plus.
+                          if (context.mounted && !lib.sleeves.any((s) => s.id == sleeve.id)) {
+                            Navigator.pop(context);
+                          }
+                        },
+                      ),
                     if (sleeve.kind == SleeveKind.playlist)
                       IconButton(
                         tooltip: 'Supprimer la playlist',
