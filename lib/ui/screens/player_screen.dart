@@ -492,7 +492,7 @@ class _ClassicControlsState extends State<ClassicControls> {
                               Text(' · ', style: link),
                               Flexible(
                                 child: GestureDetector(
-                                  onTap: () => Navigator.of(context).push(SleeveScreen.route(t.albumSleeveId!)),
+                                  onTap: () => Navigator.of(context).push(SleeveScreen.route(t.albumSleeveId!, trackId: t.id)),
                                   child: Text(t.album!, maxLines: 1, overflow: TextOverflow.ellipsis, style: link),
                                 ),
                               ),

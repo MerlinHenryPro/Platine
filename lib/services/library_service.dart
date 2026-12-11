@@ -281,7 +281,8 @@ class LibraryService extends ChangeNotifier {
   }
 
   /// Un morceau a-t-il besoin d'être complété ?
-  bool needsInfo(Track t) => t.artist == 'Artiste inconnu' || t.isLoose || t.coverPath == null || t.year == null;
+  bool needsInfo(Track t) =>
+      t.artist == 'Artiste inconnu' || t.isLoose || t.coverPath == null || t.year == null || t.genre == null;
 
   /// Remplissage automatique : cherche en ligne et complète uniquement
   /// les champs vides, quand la correspondance est sûre.
@@ -331,7 +332,7 @@ class LibraryService extends ChangeNotifier {
     }
     final List<MetadataCandidate> found;
     try {
-      found = await metadata.search(title: title, artist: artist, album: t.isLoose ? null : t.album, durationMs: t.durationMs);
+      found = await metadata.search(title: title, artist: artist);
     } catch (_) {
       return false;
     }
