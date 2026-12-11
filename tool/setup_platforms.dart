@@ -58,6 +58,19 @@ void _android() {
     stdout.writeln('AndroidManifest.xml modifié.');
   }
 
+  // Synchro locale : streaming HTTP entre appareils du même Wi-Fi (pas de HTTPS en local).
+  var m = manifest.readAsStringSync();
+  if (!m.contains('usesCleartextTraffic')) {
+    m = m.replaceFirst('<application', '<application android:usesCleartextTraffic="true"');
+    manifest.writeAsStringSync(m);
+    stdout.writeln('AndroidManifest.xml : trafic HTTP local autorisé.');
+  }
+  if (!m.contains('ACCESS_WIFI_STATE')) {
+    m = m.replaceFirstMapped(RegExp(r'<manifest[^>]*>'),
+        (x) => '${x[0]}\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>');
+    manifest.writeAsStringSync(m);
+  }
+
   // compileSdk 37 : exigé par permission_handler_android.
   final gradle = File('android/app/build.gradle.kts');
   if (gradle.existsSync()) {
@@ -98,6 +111,8 @@ void _ios() {
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Platine échange ta musique avec tes autres appareils sur le Wi-Fi.</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Platine lit ta musique locale.</string>''');
   plist.writeAsStringSync(s);

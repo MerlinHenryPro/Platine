@@ -65,7 +65,12 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
     final items = _tracks.map(_toItem).toList();
     queue.add(items);
     await player.setAudioSources(
-      _tracks.map((t) => AudioSource.file(t.path, tag: t.id)).toList(),
+      _tracks
+          .map((t) => t.path.startsWith('http')
+              // Morceau d'un autre appareil, lu en streaming sur le réseau local.
+              ? AudioSource.uri(Uri.parse(t.path), tag: t.id)
+              : AudioSource.file(t.path, tag: t.id))
+          .toList(),
       initialIndex: startIndex,
       initialPosition: Duration.zero,
     );
