@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../services/audio_handler.dart';
 import '../../theme/platine_theme.dart';
+import 'cover_art.dart';
 import 'scrubber.dart';
 
 /// Une rotation de bobine = 1,5 s de musique (visuel).
@@ -147,17 +148,37 @@ class _CassetteDeckState extends State<CassetteDeck> with SingleTickerProviderSt
                           : (d) => _scrub.move(d.delta.dx / _width * _secondsPerWidth),
                       onHorizontalDragEnd: track == null ? null : (_) => _scrub.end(),
                       onHorizontalDragCancel: track == null ? null : _scrub.end,
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          size: Size(_width, _width * 0.63),
-                          painter: _CassettePainter(
-                            theme: theme,
-                            title: track?.title ?? 'Pas de cassette',
-                            artist: track?.artist ?? '',
-                            progress: progress,
-                            reelAngle: _reelAngle,
+                      child: Stack(
+                        children: [
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              size: Size(_width, _width * 0.63),
+                              painter: _CassettePainter(
+                                theme: theme,
+                                title: track?.title ?? 'Pas de cassette',
+                                artist: track?.artist ?? '',
+                                progress: progress,
+                                reelAngle: _reelAngle,
+                                coverSpace: track?.coverPath != null ? _width * 0.63 * 0.24 : 0,
+                              ),
+                            ),
                           ),
-                        ),
+                          // Pochette du morceau collée sur l'étiquette.
+                          if (track?.coverPath != null)
+                            Positioned(
+                              right: _width * 0.09,
+                              top: _width * 0.63 * 0.1,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(3),
+                                child: CoverArt(
+                                  path: track!.coverPath,
+                                  title: track.title,
+                                  theme: theme,
+                                  size: _width * 0.63 * 0.21,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),
@@ -212,7 +233,9 @@ class _CassettePainter extends CustomPainter {
   final String artist;
   final double progress;
   final double reelAngle;
+  final double coverSpace; // place laissée à droite de l'étiquette pour la pochette
   _CassettePainter({
+    this.coverSpace = 0,
     required this.theme,
     required this.title,
     required this.artist,
@@ -256,14 +279,14 @@ class _CassettePainter extends CustomPainter {
       canvas,
       title,
       Offset(label.left + w * 0.03, label.top + h * 0.03),
-      label.width - w * 0.06,
+      label.width - w * 0.06 - coverSpace,
       theme.display(w * 0.06, color: const Color(0xFF2A201B)),
     );
     _text(
       canvas,
       artist,
       Offset(label.left + w * 0.03, label.top + h * 0.17),
-      label.width - w * 0.06,
+      label.width - w * 0.06 - coverSpace,
       theme.body(w * 0.045, color: const Color(0xFF5A4A40)),
     );
 
@@ -338,5 +361,5 @@ class _CassettePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CassettePainter old) =>
-      old.progress != progress || old.reelAngle != reelAngle || old.title != title || old.artist != artist;
+      old.progress != progress || old.reelAngle != reelAngle || old.title != title || old.artist != artist || old.coverSpace != coverSpace;
 }

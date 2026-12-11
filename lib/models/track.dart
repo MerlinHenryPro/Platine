@@ -31,7 +31,20 @@ class Track {
   Duration get duration => Duration(milliseconds: durationMs);
 
   /// Un morceau sans album est rangé comme cassette.
-  bool get isLoose => album == null || album!.trim().isEmpty;
+  /// Les « albums » que le téléphone met par défaut (nom du dossier Download…)
+  /// ne sont pas de vrais albums : ces morceaux restent des cassettes.
+  bool get isLoose => album == null || album!.trim().isEmpty || isPlaceholderAlbum(album!);
+
+  static const _placeholderAlbums = {
+    'download', 'downloads', 'téléchargement', 'téléchargements', 'telechargement', 'telechargements',
+    'music', 'musique', 'musiques', 'audio', 'audios', 'media', 'sounds', 'sons',
+    'unknown', 'unknown album', '<unknown>', 'album inconnu', 'sans album', 'no album',
+    'recordings', 'enregistrements', 'whatsapp audio', 'telegram audio', 'bluetooth', 'snaptube', 'ytmp3',
+    'documents', 'sdcard', 'internal storage', 'stockage interne', '0',
+  };
+
+  static bool isPlaceholderAlbum(String album) =>
+      _placeholderAlbums.contains(album.trim().toLowerCase().replaceAll(RegExp(r'^\[|\]$'), ''));
 
   /// Identifiant de la pochette d'album qui contient ce morceau (null si cassette).
   String? get albumSleeveId => isLoose ? null : 'album:${albumKey(album!)}';
