@@ -388,6 +388,22 @@ class LibraryService extends ChangeNotifier {
     await addTrack(t);
   }
 
+  /// Supprime définitivement le fichier du morceau, puis le retire de la collection.
+  /// Renvoie un message d'erreur si le fichier n'a pas pu être supprimé.
+  Future<String?> deleteTrackFile(Track t) async {
+    if (t.path.startsWith('http')) return 'Ce morceau est sur un autre appareil : il ne peut pas être supprimé d\'ici.';
+    try {
+      final f = File(t.path);
+      if (await f.exists()) await f.delete();
+    } catch (e) {
+      return 'Impossible de supprimer le fichier ($e). Il est peut-être protégé par le système.';
+    }
+    final lyrics = _lyricsFile(t);
+    if (await lyrics.exists()) await lyrics.delete();
+    await removeTrack(t);
+    return null;
+  }
+
   Future<void> removeTrack(Track t) async {
     _tracks.remove(t.id);
     for (final p in _playlists) {
