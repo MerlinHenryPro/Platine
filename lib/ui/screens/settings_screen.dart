@@ -109,7 +109,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _fillProgress = null;
       _fillStatus = '$n morceau${n > 1 ? 'x' : ''} complété${n > 1 ? 's' : ''} sur ${todo.length}. '
-          'Les autres se modifient à la main (appui long sur un morceau).';
+          'Les autres se modifient à la main (appui long ou clic droit sur un morceau).';
     });
   }
 

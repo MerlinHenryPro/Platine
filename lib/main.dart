@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
@@ -55,6 +56,8 @@ Future<void> main() async {
   ));
 }
 
+final _navigatorKey = GlobalKey<NavigatorState>();
+
 class PlatineApp extends StatelessWidget {
   final PlatineTheme theme;
   const PlatineApp({super.key, required this.theme});
@@ -62,6 +65,22 @@ class PlatineApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
+      // PC : Échap ou le bouton « précédent » de la souris reviennent en arrière,
+      // puisqu'il n'y a ni geste de retour ni bouton système comme sur Android.
+      builder: (context, child) => Listener(
+        onPointerDown: (e) {
+          if (e.kind == PointerDeviceKind.mouse && e.buttons & kBackMouseButton != 0) {
+            _navigatorKey.currentState?.maybePop();
+          }
+        },
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () => _navigatorKey.currentState?.maybePop(),
+          },
+          child: Focus(autofocus: true, child: child!),
+        ),
+      ),
       title: 'Platine',
       debugShowCheckedModeBanner: false,
       theme: theme.toMaterial(),

@@ -211,6 +211,7 @@ class _TracksTab extends StatelessWidget {
               return GestureDetector(
                 onTap: () => audio.playTracks(tracks, startIndex: i, label: 'Tous les titres'),
                 onLongPress: () => showTrackActions(context, t),
+                onSecondaryTap: () => showTrackActions(context, t), // clic droit (PC)
                 child: Stack(
                   children: [
                     CassetteTape(
@@ -319,18 +320,24 @@ class _ArtistsTab extends StatelessWidget {
           final tracks = groups[a]!;
           final cover = tracks.map((t) => t.coverPath).whereType<String>().firstOrNull;
           return RowBackdrop(
-            child: ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-              leading: ClipOval(
-                child: CoverArt(path: cover, title: a, theme: theme, size: 46),
+            child: GestureDetector(
+              onSecondaryTap: () => showListActions(context, lib.tracksOfArtist(a), label: a), // clic droit (PC)
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                leading: ClipOval(
+                  child: CoverArt(path: cover, title: a, theme: theme, size: 46),
+                ),
+                title: Text(a, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
+                subtitle: Text(
+                  [
+                    if (albumCount[a]! > 0) _plural(albumCount[a]!, 'album'),
+                    _plural(tracks.length, 'titre'),
+                  ].join(' · '),
+                  style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                ),
+                onTap: () => Navigator.of(context).push(ArtistScreen.route(a)),
+                onLongPress: () => showListActions(context, lib.tracksOfArtist(a), label: a),
               ),
-              title: Text(a, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
-              subtitle: Text(
-                [if (albumCount[a]! > 0) _plural(albumCount[a]!, 'album'), _plural(tracks.length, 'titre')].join(' · '),
-                style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
-              ),
-              onTap: () => Navigator.of(context).push(ArtistScreen.route(a)),
-              onLongPress: () => showListActions(context, lib.tracksOfArtist(a), label: a),
             ),
           );
         },
@@ -463,24 +470,27 @@ class _GroupTab extends StatelessWidget {
           }
           final k = keys[i - 1];
           return RowBackdrop(
-            child: ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-              leading: Icon(folders ? Icons.folder_rounded : Icons.local_offer_rounded, color: theme.neon, size: 34),
-              title: Text(label(k), maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
-              subtitle: Text(
-                folders ? '${_plural(groups[k]!.length, 'titre')} · $k' : _plural(groups[k]!.length, 'titre'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.body(13, color: theme.paper.withValues(alpha: 0.6)),
-              ),
-              onTap: () => Navigator.of(context).push(
-                TrackListScreen.route(
-                  label(k),
-                  (l) => (folders ? l.folders : l.genres)[k] ?? const [],
-                  subtitle: folders ? k : null,
+            child: GestureDetector(
+              onSecondaryTap: () => showListActions(context, groups[k]!, label: label(k)), // clic droit (PC)
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                leading: Icon(folders ? Icons.folder_rounded : Icons.local_offer_rounded, color: theme.neon, size: 34),
+                title: Text(label(k), maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
+                subtitle: Text(
+                  folders ? '${_plural(groups[k]!.length, 'titre')} · $k' : _plural(groups[k]!.length, 'titre'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.body(13, color: theme.paper.withValues(alpha: 0.6)),
                 ),
+                onTap: () => Navigator.of(context).push(
+                  TrackListScreen.route(
+                    label(k),
+                    (l) => (folders ? l.folders : l.genres)[k] ?? const [],
+                    subtitle: folders ? k : null,
+                  ),
+                ),
+                onLongPress: () => showListActions(context, groups[k]!, label: label(k)),
               ),
-              onLongPress: () => showListActions(context, groups[k]!, label: label(k)),
             ),
           );
         },
@@ -529,6 +539,7 @@ class _CassetteBox extends StatelessWidget {
                     if (context.mounted) Navigator.of(context).push(PlayerScreen.route());
                   },
                   onLongPress: () => showTrackActions(context, t),
+                  onSecondaryTap: () => showTrackActions(context, t), // clic droit (PC)
                   child: Transform.rotate(
                     angle: ((t.id.hashCode % 7) - 3) * 0.02,
                     child: CassetteTape(
