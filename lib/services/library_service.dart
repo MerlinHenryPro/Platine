@@ -144,11 +144,9 @@ class LibraryService extends ChangeNotifier {
       if (m.pictures.isNotEmpty) {
         final pic = m.pictures.first;
         final ext = pic.mimetype.contains('png') ? 'png' : 'jpg';
-        // Une pochette par album : on la partage entre les morceaux.
-        final key = sha1
-            .convert(utf8.encode('${m.album ?? id}|${m.albumArtist ?? m.artist ?? ''}'))
-            .toString()
-            .substring(0, 16);
+        // Pochette nommée d'après son contenu : deux images identiques partagent
+        // le même fichier, mais une jaquette ne s'impose jamais à un autre morceau.
+        final key = sha1.convert(pic.bytes).toString().substring(0, 16);
         final f = File('${_dataDir.path}/covers/$key.$ext');
         if (!await f.exists()) await f.writeAsBytes(pic.bytes);
         coverPath = f.path;
@@ -503,12 +501,12 @@ class LibraryService extends ChangeNotifier {
 
   // ---------- Pochettes et cassettes ----------
 
-  /// Albums (regroupés par nom d'album seulement, sans tenir compte de l'artiste
-  /// ni de la casse) puis playlists.
+  /// Albums (regroupés par nom d'album + artiste de l'album, sans tenir compte
+  /// de la casse ni de la pochette) puis playlists.
   List<Sleeve> get sleeves {
     final byAlbum = <String, List<Track>>{};
     for (final t in _tracks.values.where((t) => !t.isLoose)) {
-      byAlbum.putIfAbsent(Track.albumKey(t.album!), () => []).add(t);
+      byAlbum.putIfAbsent(t.albumGroupKey!, () => []).add(t);
     }
     final albums = byAlbum.entries.map((e) {
       final list = e.value
@@ -516,19 +514,11 @@ class LibraryService extends ChangeNotifier {
           final r = (a.trackNumber ?? 999).compareTo(b.trackNumber ?? 999);
           return r != 0 ? r : a.title.toLowerCase().compareTo(b.title.toLowerCase());
         });
-      // Artiste affiché : l'artiste d'album le plus fréquent, sinon « Artistes divers ».
-      final counts = <String, int>{};
-      for (final t in list) {
-        final a = (t.albumArtist?.trim().isNotEmpty ?? false) ? t.albumArtist!.trim() : t.artist;
-        counts[a] = (counts[a] ?? 0) + 1;
-      }
-      final top = counts.entries.reduce((a, b) => b.value > a.value ? b : a);
-      final various = counts.length > 1 && top.value * 2 <= list.length;
       return Sleeve(
         id: 'album:${e.key}',
         kind: SleeveKind.album,
         title: list.first.album!.trim(),
-        subtitle: various ? 'Artistes divers' : top.key,
+        subtitle: list.first.albumArtistOrArtist,
         tracks: list,
       );
     }).toList()..sort((a, b) => a.subtitle.toLowerCase().compareTo(b.subtitle.toLowerCase()));
