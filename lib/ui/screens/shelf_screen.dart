@@ -130,11 +130,7 @@ class _Header extends StatelessWidget {
             icon: Icon(Icons.sync_alt_rounded, color: theme.paper),
             onPressed: () => Navigator.of(context).push(SyncScreen.route()),
           ),
-          IconButton(
-            tooltip: 'Réglages',
-            icon: Icon(Icons.tune_rounded, color: theme.paper),
-            onPressed: () => Navigator.of(context).push(SettingsScreen.route()),
-          ),
+          SettingsButton(color: theme.paper),
           PopupMenuButton<String>(
             icon: Icon(Icons.add_rounded, color: theme.paper, size: 28),
             color: const Color(0xFF2A201B),

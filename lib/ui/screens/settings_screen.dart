@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -31,6 +33,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _update = context.read<UpdateService>().available.value;
+    if (_update != null) _status = 'Version ${_update!.build} disponible.';
     CrashLog.read().then((c) {
       if (mounted) setState(() => _crash = c);
     });
@@ -277,7 +281,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-/// Vérifie discrètement au démarrage et propose la mise à jour.
+/// Vérifie les mises à jour au démarrage, au retour dans l'appli et toutes les 3 h,
+/// et affiche une notification (bandeau en haut de l'écran) quand une nouvelle version sort.
 class UpdateChecker extends StatefulWidget {
   final Widget child;
   const UpdateChecker({super.key, required this.child});
@@ -286,28 +291,84 @@ class UpdateChecker extends StatefulWidget {
   State<UpdateChecker> createState() => _UpdateCheckerState();
 }
 
-class _UpdateCheckerState extends State<UpdateChecker> {
+class _UpdateCheckerState extends State<UpdateChecker> with WidgetsBindingObserver {
+  Timer? _timer;
+  int _notifiedBuild = 0;
+  DateTime _lastCheck = DateTime.fromMillisecondsSinceEpoch(0);
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (kBuildNumber == 0) return; // version de développement
-      final messenger = ScaffoldMessenger.of(context);
-      final nav = Navigator.of(context);
-      try {
-        final u = await context.read<UpdateService>().check();
-        if (u == null) return;
-        messenger.showSnackBar(SnackBar(
-          duration: const Duration(seconds: 8),
-          content: Text('Nouvelle version de Platine disponible (${u.build}).'),
-          action: SnackBarAction(label: 'Voir', onPressed: () => nav.push(SettingsScreen.route())),
-        ));
-      } catch (_) {
-        // Pas de réseau ou dépôt privé sans jeton : silencieux au démarrage.
-      }
-    });
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+    _timer = Timer.periodic(const Duration(hours: 3), (_) => _check());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        DateTime.now().difference(_lastCheck) > const Duration(minutes: 30)) {
+      _check();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    if (kBuildNumber == 0 || !mounted) return; // version de développement
+    _lastCheck = DateTime.now();
+    final messenger = ScaffoldMessenger.of(context);
+    final nav = Navigator.of(context);
+    try {
+      final u = await context.read<UpdateService>().check();
+      if (u == null || u.build == _notifiedBuild) return;
+      _notifiedBuild = u.build;
+      HapticFeedback.lightImpact();
+      messenger.clearMaterialBanners();
+      messenger.showMaterialBanner(MaterialBanner(
+        backgroundColor: const Color(0xFF2A201B),
+        leading: const Icon(Icons.system_update_rounded),
+        content: Text('Nouvelle version de Platine disponible (${u.build}).'),
+        actions: [
+          TextButton(onPressed: messenger.hideCurrentMaterialBanner, child: const Text('Plus tard')),
+          FilledButton(
+            onPressed: () {
+              messenger.hideCurrentMaterialBanner();
+              nav.push(SettingsScreen.route());
+            },
+            child: const Text('Mettre à jour'),
+          ),
+        ],
+      ));
+    } catch (_) {
+      // Pas de réseau ou dépôt privé sans jeton : pas de notification.
+    }
   }
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// Icône Réglages avec une pastille quand une mise à jour attend.
+class SettingsButton extends StatelessWidget {
+  final Color color;
+  const SettingsButton({super.key, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final updates = context.read<UpdateService>();
+    return ValueListenableBuilder<UpdateInfo?>(
+      valueListenable: updates.available,
+      builder: (context, u, _) => IconButton(
+        tooltip: u == null ? 'Réglages' : 'Réglages · mise à jour disponible',
+        icon: Badge(isLabelVisible: u != null, child: Icon(Icons.tune_rounded, color: color)),
+        onPressed: () => Navigator.of(context).push(SettingsScreen.route()),
+      ),
+    );
+  }
 }

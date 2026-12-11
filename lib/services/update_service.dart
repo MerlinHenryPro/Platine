@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -25,6 +26,10 @@ class UpdateInfo {
 /// (fine-grained, accès « Contents: Read-only » au seul dépôt) dans les Réglages.
 class UpdateService {
   static const _installer = MethodChannel('platine/installer');
+
+  /// Mise à jour trouvée par la dernière vérification (null = à jour / inconnu).
+  /// Sert au badge des Réglages et au bandeau de notification.
+  final ValueNotifier<UpdateInfo?> available = ValueNotifier(null);
 
   Future<File> _tokenFile() async {
     final dir = await getApplicationSupportDirectory();
@@ -86,8 +91,11 @@ class UpdateService {
 
       final asset = assets.where((a) => a['name'] == _assetName).firstOrNull;
       if (asset == null) throw Exception('$_assetName absent de la release.');
-      if (remoteBuild <= kBuildNumber) return null;
-      return UpdateInfo(
+      if (remoteBuild <= kBuildNumber) {
+        available.value = null;
+        return null;
+      }
+      return available.value = UpdateInfo(
         build: remoteBuild,
         assetId: asset['id'] as int,
         assetName: asset['name'] as String,
