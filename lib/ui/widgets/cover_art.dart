@@ -14,15 +14,34 @@ class CoverArt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (path != null && File(path!).existsSync()) {
-      return Image.file(File(path!), width: size, height: size, fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _generated());
+    if (path != null) {
+      // Image décodée à la taille affichée (et non en pleine résolution, parfois
+      // 3000 px pour une pochette intégrée aux tags) : bien plus léger en mémoire
+      // et en temps de décodage. Pas de test d'existence du fichier à chaque
+      // reconstruction : un fichier absent passe par errorBuilder.
+      final px = (size * MediaQuery.devicePixelRatioOf(context)).ceil();
+      return Image.file(
+        File(path!),
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        cacheWidth: px,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => _generated(),
+      );
     }
     return _generated();
   }
 
   Widget _generated() {
-    final palette = [const Color(0xFFB5654A), const Color(0xFF7D8A6A), const Color(0xFFC9A15A), const Color(0xFF6E4B5E), const Color(0xFF4F6470), const Color(0xFFD8C3A0)];
+    final palette = [
+      const Color(0xFFB5654A),
+      const Color(0xFF7D8A6A),
+      const Color(0xFFC9A15A),
+      const Color(0xFF6E4B5E),
+      const Color(0xFF4F6470),
+      const Color(0xFFD8C3A0),
+    ];
     final c = palette[title.hashCode.abs() % palette.length];
     return Container(
       width: size,
