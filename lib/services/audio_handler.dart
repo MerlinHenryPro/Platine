@@ -75,7 +75,7 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
       initialPosition: Duration.zero,
     );
     mediaItem.add(items[startIndex]);
-    await player.play();
+    unawaited(player.play()); // play() ne se termine qu'à la pause : ne pas l'attendre
   }
 
   @override
