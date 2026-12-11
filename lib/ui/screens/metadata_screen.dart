@@ -154,8 +154,13 @@ class _MetadataScreenState extends State<MetadataScreen> {
   // ---------- Enregistrer ----------
 
   Future<void> _save() async {
-    setState(() => _saving = true);
     final lib = context.read<LibraryService>();
+    if (_writeToFile && _tracks.any(lib.needsFileAccess) && !await lib.hasFileWriteAccess()) {
+      if (!mounted) return;
+      await askFileWriteAccess(context);
+      if (!mounted) return;
+    }
+    setState(() => _saving = true);
     final err = await lib.editTracks(
       _tracks,
       title: _albumMode ? null : _title.text,
@@ -389,4 +394,27 @@ class _MetadataScreenState extends State<MetadataScreen> {
       ),
     );
   }
+}
+
+/// Explique puis demande le droit de modifier les fichiers du téléphone (Android),
+/// nécessaire pour écrire titre, artiste, pochette… dans les MP3 et MP4.
+Future<bool> askFileWriteAccess(BuildContext context) async {
+  final lib = context.read<LibraryService>();
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Modifier tes fichiers ?'),
+      content: const Text(
+        'Pour enregistrer les infos directement dans tes MP3 et MP4 (et que les autres '
+        'lecteurs les voient), Platine doit pouvoir modifier tes fichiers.\n\n'
+        'Android va ouvrir l\'écran « Accès à tous les fichiers » : active Platine, puis reviens.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Plus tard')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Autoriser')),
+      ],
+    ),
+  );
+  if (go != true) return false;
+  return lib.requestFileWriteAccess();
 }

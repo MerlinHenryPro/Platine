@@ -235,18 +235,102 @@ class LibraryService extends ChangeNotifier {
     if (!writeToFile) return null;
 
     final errors = <String>[];
+    final canWriteShared = await hasFileWriteAccess();
     for (final t in tracks) {
       if (t.path.startsWith('http')) continue;
-      final err = await writeTags(t, coverBytes: coverBytes, removeCover: removeCover);
-      if (err != null) errors.add(err);
+      // Copie faite par le sélecteur Android : on écrit aussi dans le fichier d'origine.
+      final original = _isPickerCopy(t.path) ? await _findOriginal(t.path) : null;
+      for (final path in [t.path, ?original]) {
+        if (Platform.isAndroid && _isSharedStorage(path) && !canWriteShared) {
+          errors.add('Infos enregistrées dans Platine. Pour les écrire dans le fichier, '
+              'autorise Platine à modifier tes fichiers (Réglages > Infos des morceaux).');
+          continue;
+        }
+        final err = await writeTags(t, path: path, coverBytes: coverBytes, removeCover: removeCover);
+        if (err != null) errors.add(err);
+      }
     }
     return errors.isEmpty ? null : errors.first;
   }
 
+  // ---------- Droit de modifier les fichiers (Android) ----------
+
+  /// Fichier dans le stockage partagé (Musique, Téléchargements…), pas dans l'espace de Platine.
+  static bool _isSharedStorage(String path) =>
+      path.startsWith('/storage/') && !path.contains('/Android/data/');
+
+  /// Le sélecteur de fichiers Android travaille sur une copie dans le cache de l'appli.
+  static bool _isPickerCopy(String path) => Platform.isAndroid && path.contains('/cache/file_picker/');
+
+  /// Retrouve le vrai fichier d'une copie du sélecteur (même nom, même taille)
+  /// dans les dossiers de musique habituels. Demande l'accès aux fichiers.
+  Future<String?> _findOriginal(String copyPath) async {
+    if (!await hasFileWriteAccess()) return null;
+    final copy = File(copyPath);
+    if (!await copy.exists()) return null;
+    final name = copyPath.split('/').last;
+    final size = await copy.length();
+    const roots = ['Music', 'Download', 'Downloads', 'Documents', 'Audiobooks', 'Podcasts', 'Recordings', 'DCIM', 'Movies'];
+    for (final r in roots) {
+      final dir = Directory('/storage/emulated/0/$r');
+      if (!await dir.exists()) continue;
+      try {
+        await for (final e in dir.list(recursive: true, followLinks: false)) {
+          if (e is File && e.path.endsWith('/$name') && await e.length() == size) return e.path;
+        }
+      } catch (_) {
+        // Dossier illisible : on passe au suivant.
+      }
+    }
+    return null;
+  }
+
+  /// Écrire les infos de ce morceau demande-t-il l'accès aux fichiers du téléphone ?
+  bool needsFileAccess(Track t) =>
+      Platform.isAndroid && (_isSharedStorage(t.path) || _isPickerCopy(t.path));
+
+  /// Platine peut-il modifier les MP3/MP4 du téléphone ?
+  Future<bool> hasFileWriteAccess() async {
+    if (!Platform.isAndroid) return true;
+    if (await Permission.manageExternalStorage.isGranted) return true;
+    // Android 10 et avant : la permission « stockage » suffit.
+    return await _androidSdk() < 30 && await Permission.storage.isGranted;
+  }
+
+  /// Demande le droit de modifier les fichiers. Sur Android 11+, ouvre l'écran
+  /// système « Accès à tous les fichiers » où il faut activer Platine.
+  Future<bool> requestFileWriteAccess() async {
+    if (!Platform.isAndroid) return true;
+    if (await hasFileWriteAccess()) return true;
+    if (await _androidSdk() >= 30) {
+      await Permission.manageExternalStorage.request();
+    } else {
+      await Permission.storage.request();
+    }
+    final ok = await hasFileWriteAccess();
+    notifyListeners();
+    return ok;
+  }
+
+  int? _sdk;
+  Future<int> _androidSdk() async {
+    if (_sdk != null) return _sdk!;
+    // « Linux localhost 4.14… » ne donne pas le SDK : on le lit dans les propriétés système.
+    try {
+      final r = await Process.run('getprop', ['ro.build.version.sdk']);
+      _sdk = int.tryParse('${r.stdout}'.trim());
+    } catch (_) {}
+    return _sdk ??= 33;
+  }
+
   /// Réécrit les tags du fichier, hors du fil de l'interface.
-  Future<String?> writeTags(Track t, {Uint8List? coverBytes, bool removeCover = false}) async {
-    final path = t.path,
-        title = t.title,
+  Future<String?> writeTags(Track t, {String? path, Uint8List? coverBytes, bool removeCover = false}) async {
+    final target = path ?? t.path;
+    return _writeTagsAt(target, t, coverBytes: coverBytes, removeCover: removeCover);
+  }
+
+  Future<String?> _writeTagsAt(String path, Track t, {Uint8List? coverBytes, bool removeCover = false}) async {
+    final title = t.title,
         artist = t.artist,
         album = t.album,
         albumArtist = t.albumArtist,
