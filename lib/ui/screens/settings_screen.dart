@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../services/library_service.dart';
 import '../../services/update_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 
-/// Réglages : version, jeton GitHub (dépôt privé) et mise à jour.
+/// Réglages : version, jeton GitHub (dépôt privé), mise à jour et infos des morceaux.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -21,6 +22,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   UpdateInfo? _update;
   double? _progress;
   bool _busy = false;
+  String? _fillStatus;
+  double? _fillProgress;
 
   @override
   void initState() {
@@ -82,9 +85,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _autoFillAll() async {
+    final lib = context.read<LibraryService>();
+    final todo = lib.tracks.where(lib.needsInfo).toList();
+    if (todo.isEmpty) {
+      setState(() => _fillStatus = 'Tous les morceaux ont déjà leurs infos.');
+      return;
+    }
+    setState(() {
+      _fillProgress = 0;
+      _fillStatus = 'Recherche des infos de ${todo.length} morceaux…';
+    });
+    final n = await lib.autoFillMissing(todo, onProgress: (done, total) {
+      if (mounted) setState(() => _fillProgress = total == 0 ? 1 : done / total);
+    });
+    if (!mounted) return;
+    setState(() {
+      _fillProgress = null;
+      _fillStatus = '$n morceau${n > 1 ? 'x' : ''} complété${n > 1 ? 's' : ''} sur ${todo.length}. '
+          'Les autres se modifient à la main (appui long sur un morceau).';
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.read<PlatineTheme>();
+    final lib = context.watch<LibraryService>();
     final card = BoxDecoration(
       color: const Color(0xFF221A16).withValues(alpha: 0.9),
       borderRadius: BorderRadius.circular(16),
@@ -151,6 +177,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     if (_status != null) ...[
                       const SizedBox(height: 12),
                       Text(_status!, style: theme.body(15)),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                decoration: card,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Infos des morceaux', style: theme.display(22)),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Artiste, album, année, genre et pochette, trouvés sur MusicBrainz et iTunes. '
+                      'Seuls les champs vides sont complétés, quand la correspondance est sûre.',
+                      style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: lib.autoFillOnImport,
+                      onChanged: lib.setAutoFillOnImport,
+                      title: Text('Compléter automatiquement à l\'import', style: theme.body(15)),
+                    ),
+                    FilledButton.tonal(
+                      onPressed: _fillProgress != null ? null : _autoFillAll,
+                      child: const Text('Compléter toute la collection'),
+                    ),
+                    if (_fillProgress != null) ...[
+                      const SizedBox(height: 12),
+                      LinearProgressIndicator(value: _fillProgress! > 0 ? _fillProgress : null),
+                    ],
+                    if (_fillStatus != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_fillStatus!, style: theme.body(15)),
                     ],
                   ],
                 ),

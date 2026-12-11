@@ -7,6 +7,8 @@ class Track {
   String? album;
   String? albumArtist;
   int? trackNumber;
+  int? year;
+  String? genre;
   int durationMs;
   String? coverPath; // pochette extraite des tags, en cache local
 
@@ -18,6 +20,8 @@ class Track {
     this.album,
     this.albumArtist,
     this.trackNumber,
+    this.year,
+    this.genre,
     this.durationMs = 0,
     this.coverPath,
   });
@@ -35,6 +39,8 @@ class Track {
         'album': album,
         'albumArtist': albumArtist,
         'trackNumber': trackNumber,
+        'year': year,
+        'genre': genre,
         'durationMs': durationMs,
         'coverPath': coverPath,
       };
@@ -47,6 +53,8 @@ class Track {
         album: j['album'] as String?,
         albumArtist: j['albumArtist'] as String?,
         trackNumber: j['trackNumber'] as int?,
+        year: j['year'] as int?,
+        genre: j['genre'] as String?,
         durationMs: j['durationMs'] as int? ?? 0,
         coverPath: j['coverPath'] as String?,
       );

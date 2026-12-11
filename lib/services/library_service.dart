@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:crypto/crypto.dart';
@@ -10,9 +11,10 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../models/sleeve.dart';
 import '../models/track.dart';
+import 'metadata_service.dart';
 
 const _audioExtensions = {
-  'mp3', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wav',
+  'mp3', 'mp4', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wav',
 };
 
 /// La collection : import de fichiers locaux, lecture des tags,
@@ -23,6 +25,12 @@ class LibraryService extends ChangeNotifier {
   late Directory _dataDir;
   bool loading = false;
   String? lastError;
+
+  /// Recherche des infos manquantes en ligne à l'import (réglable).
+  bool autoFillOnImport = true;
+  final MetadataService metadata = MetadataService();
+  bool _autoFilling = false;
+  final List<Track> _fillQueue = [];
 
   List<Track> get tracks => _tracks.values.toList();
 
@@ -40,6 +48,8 @@ class LibraryService extends ChangeNotifier {
         for (final p in (j['playlists'] as List? ?? [])) {
           _playlists.add(Playlist.fromJson(p as Map<String, dynamic>));
         }
+        final settings = j['settings'] as Map<String, dynamic>? ?? {};
+        autoFillOnImport = settings['autoFillOnImport'] as bool? ?? true;
       } catch (e) {
         lastError = 'Bibliothèque illisible : $e';
       }
@@ -52,6 +62,7 @@ class LibraryService extends ChangeNotifier {
     await f.writeAsString(jsonEncode({
       'tracks': _tracks.values.map((t) => t.toJson()).toList(),
       'playlists': _playlists.map((p) => p.toJson()).toList(),
+      'settings': {'autoFillOnImport': autoFillOnImport},
     }));
   }
 
@@ -100,14 +111,18 @@ class LibraryService extends ChangeNotifier {
     if (paths.isEmpty) return;
     loading = true;
     notifyListeners();
+    final added = <Track>[];
     for (final p in paths) {
       final id = sha1.convert(utf8.encode(p)).toString().substring(0, 16);
       if (_tracks.containsKey(id)) continue;
-      _tracks[id] = await _readTrack(id, p);
+      final t = await _readTrack(id, p);
+      _tracks[id] = t;
+      added.add(t);
     }
     loading = false;
     await _save();
     notifyListeners();
+    if (autoFillOnImport) _queueAutoFill(added);
   }
 
   Future<Track> _readTrack(String id, String path) async {
@@ -138,6 +153,8 @@ class LibraryService extends ChangeNotifier {
         album: m.album?.trim(),
         albumArtist: m.albumArtist?.trim(),
         trackNumber: m.trackNumber,
+        year: m.year?.year,
+        genre: m.genres.isEmpty ? null : m.genres.first,
         durationMs: m.duration?.inMilliseconds ?? 0,
         coverPath: coverPath,
       );
@@ -152,6 +169,184 @@ class LibraryService extends ChangeNotifier {
     _tracks[t.id] = t;
     await _save();
     notifyListeners();
+    if (autoFillOnImport) _queueAutoFill([t]);
+  }
+
+  Track? byId(String id) => _tracks[id];
+
+  // ---------- Métadonnées ----------
+
+  Future<void> setAutoFillOnImport(bool v) async {
+    autoFillOnImport = v;
+    await _save();
+    notifyListeners();
+  }
+
+  /// Range une pochette dans le cache (nommée d'après son contenu).
+  Future<String> _storeCover(Uint8List bytes) async {
+    final isPng = bytes.length > 4 && bytes[0] == 0x89 && bytes[1] == 0x50;
+    final key = sha1.convert(bytes).toString().substring(0, 16);
+    final f = File('${_dataDir.path}/covers/$key.${isPng ? 'png' : 'jpg'}');
+    if (!await f.exists()) await f.writeAsBytes(bytes);
+    return f.path;
+  }
+
+  /// Édition manuelle (ou validation d'une proposition en ligne).
+  /// Les champs à null ne changent pas ; une chaîne vide efface le champ.
+  /// Si [writeToFile], les tags du fichier (MP3, MP4/M4A, FLAC…) sont aussi réécrits.
+  /// Renvoie un message d'erreur si l'écriture dans le fichier a échoué.
+  Future<String?> editTracks(
+    List<Track> tracks, {
+    String? title,
+    String? artist,
+    String? album,
+    String? albumArtist,
+    String? trackNumber,
+    String? year,
+    String? genre,
+    Uint8List? coverBytes,
+    bool removeCover = false,
+    bool writeToFile = true,
+  }) async {
+    String? coverPath;
+    if (coverBytes != null) coverPath = await _storeCover(coverBytes);
+    String? clean(String v) => v.trim().isEmpty ? null : v.trim();
+    for (final t in tracks) {
+      if (title != null && title.trim().isNotEmpty) t.title = title.trim();
+      if (artist != null) t.artist = clean(artist) ?? 'Artiste inconnu';
+      if (album != null) t.album = clean(album);
+      if (albumArtist != null) t.albumArtist = clean(albumArtist);
+      if (trackNumber != null) t.trackNumber = int.tryParse(trackNumber.trim());
+      if (year != null) t.year = int.tryParse(year.trim());
+      if (genre != null) t.genre = clean(genre);
+      if (coverPath != null) t.coverPath = coverPath;
+      if (removeCover) t.coverPath = null;
+    }
+    await _save();
+    notifyListeners();
+    if (!writeToFile) return null;
+
+    final errors = <String>[];
+    for (final t in tracks) {
+      if (t.path.startsWith('http')) continue;
+      final err = await writeTags(t, coverBytes: coverBytes, removeCover: removeCover);
+      if (err != null) errors.add(err);
+    }
+    return errors.isEmpty ? null : errors.first;
+  }
+
+  /// Réécrit les tags du fichier, hors du fil de l'interface.
+  Future<String?> writeTags(Track t, {Uint8List? coverBytes, bool removeCover = false}) async {
+    final path = t.path, title = t.title, artist = t.artist, album = t.album,
+        albumArtist = t.albumArtist, trackNumber = t.trackNumber, year = t.year, genre = t.genre;
+    try {
+      await Isolate.run(() {
+        final file = File(path);
+        if (!file.existsSync()) throw const FileSystemException('fichier introuvable');
+        updateMetadata(file, (m) {
+          m.setTitle(title);
+          m.setArtist(artist == 'Artiste inconnu' ? null : artist);
+          m.setAlbum(album);
+          m.setTrackNumber(trackNumber);
+          m.setYear(year == null ? null : DateTime(year));
+          m.setGenres(genre == null ? [] : [genre]);
+          if (m is Mp3Metadata) m.bandOrOrchestra = albumArtist;
+          if (coverBytes != null) {
+            final png = coverBytes.length > 4 && coverBytes[0] == 0x89 && coverBytes[1] == 0x50;
+            m.setPictures([Picture(coverBytes, png ? 'image/png' : 'image/jpeg', PictureType.coverFront)]);
+          } else if (removeCover) {
+            m.setPictures([]);
+          }
+        });
+      });
+      return null;
+    } catch (e) {
+      return 'Infos enregistrées dans Platine, mais pas dans le fichier '
+          '« ${path.split(Platform.pathSeparator).last} » ($e).';
+    }
+  }
+
+  /// Un morceau a-t-il besoin d'être complété ?
+  bool needsInfo(Track t) =>
+      t.artist == 'Artiste inconnu' || t.isLoose || t.coverPath == null || t.year == null;
+
+  /// Remplissage automatique : cherche en ligne et complète uniquement
+  /// les champs vides, quand la correspondance est sûre.
+  /// Renvoie le nombre de morceaux complétés.
+  Future<int> autoFillMissing(
+    List<Track> tracks, {
+    void Function(int done, int total)? onProgress,
+    bool writeToFile = true,
+  }) async {
+    var filled = 0;
+    final todo = tracks.where(needsInfo).toList();
+    final coverCache = <String, Uint8List?>{};
+    for (var i = 0; i < todo.length; i++) {
+      onProgress?.call(i, todo.length);
+      if (!_tracks.containsKey(todo[i].id)) continue;
+      if (await _autoFillOne(todo[i], coverCache, writeToFile)) filled++;
+    }
+    onProgress?.call(todo.length, todo.length);
+    return filled;
+  }
+
+  /// File d'attente du remplissage en arrière-plan après un import.
+  void _queueAutoFill(List<Track> tracks) {
+    _fillQueue.addAll(tracks.where(needsInfo));
+    if (_autoFilling) return;
+    _autoFilling = true;
+    () async {
+      final coverCache = <String, Uint8List?>{};
+      try {
+        while (_fillQueue.isNotEmpty) {
+          final t = _fillQueue.removeAt(0);
+          if (_tracks.containsKey(t.id)) await _autoFillOne(t, coverCache, true);
+        }
+      } finally {
+        _autoFilling = false;
+      }
+    }();
+  }
+
+  Future<bool> _autoFillOne(Track t, Map<String, Uint8List?> coverCache, bool writeToFile) async {
+    var title = t.title;
+    String? artist = t.artist == 'Artiste inconnu' ? null : t.artist;
+    if (artist == null) {
+      final g = MetadataService.guess(title);
+      title = g.title;
+      artist = g.artist;
+    }
+    final List<MetadataCandidate> found;
+    try {
+      found = await metadata.search(title: title, artist: artist, album: t.album, durationMs: t.durationMs);
+    } catch (_) {
+      return false;
+    }
+    final best = found.firstOrNull;
+    if (best == null || best.score < (artist == null ? 0.62 : 0.72)) return false;
+
+    Uint8List? cover;
+    if (t.coverPath == null && best.coverUrls.isNotEmpty) {
+      final key = best.coverUrls.first;
+      cover = coverCache.containsKey(key)
+          ? coverCache[key]
+          : coverCache[key] = await metadata.downloadCover(best.coverUrls);
+    }
+    final err = await editTracks(
+      [t],
+      title: artist == null ? best.title : null,
+      artist: t.artist == 'Artiste inconnu' ? best.artist : null,
+      // Un single reste une cassette : seul un vrai album le range sur l'étagère.
+      album: t.isLoose && !best.isSingle ? best.album : null,
+      albumArtist: t.albumArtist == null ? best.albumArtist : null,
+      trackNumber: t.trackNumber == null && t.isLoose && best.trackNumber != null ? '${best.trackNumber}' : null,
+      year: t.year == null && best.year != null ? '${best.year}' : null,
+      genre: t.genre == null ? best.genre : null,
+      coverBytes: cover,
+      writeToFile: writeToFile,
+    );
+    if (err != null) debugPrint(err);
+    return true;
   }
 
   bool contains(String id) => _tracks.containsKey(id);
