@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
@@ -29,6 +30,50 @@ class YtResult {
 /// YouTube (« musicData » quand la vidéo est un morceau référencé).
 class YoutubeService {
   final _yt = YoutubeExplode();
+
+  /// yt-dlp embarqué dans l'APK Android (youtubedl-android, comme Seal).
+  static const _android = MethodChannel('platine/ytdlp');
+
+  YoutubeService() {
+    _android.setMethodCallHandler((call) async {
+      if (call.method == 'progress') {
+        final a = (call.arguments as Map).cast<String, Object?>();
+        _androidProgress[a['id']]?.call(((a['progress'] as num?) ?? 0).toDouble() / 100);
+      }
+      return null;
+    });
+  }
+
+  final Map<Object?, void Function(double)> _androidProgress = {};
+
+  // ---------- Cookies YouTube (optionnel) ----------
+  // Fichier cookies.txt (format Netscape) exporté depuis un navigateur connecté à YouTube.
+  // yt-dlp l'utilise pour passer le contrôle « Sign in to confirm you're not a bot ».
+
+  Future<File> _cookiesFile() async {
+    final dir = await getApplicationSupportDirectory();
+    return File('${dir.path}${Platform.pathSeparator}youtube_cookies.txt');
+  }
+
+  Future<bool> hasCookies() async => (await _cookiesFile()).exists();
+
+  Future<void> importCookies(String path) async {
+    final content = await File(path).readAsString();
+    if (!content.contains('youtube.com')) {
+      throw Exception('Ce fichier ne contient pas de cookies youtube.com.');
+    }
+    await (await _cookiesFile()).writeAsString(content);
+  }
+
+  Future<void> clearCookies() async {
+    final f = await _cookiesFile();
+    if (await f.exists()) await f.delete();
+  }
+
+  Future<String?> _cookiesPath() async {
+    final f = await _cookiesFile();
+    return await f.exists() ? f.path : null;
+  }
 
   bool get _desktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
@@ -83,9 +128,11 @@ class YoutubeService {
 
     String? path;
     Object? ytDlpError;
-    if (_desktop) {
+    if (_desktop || Platform.isAndroid) {
       try {
-        path = await _downloadWithYtDlp(videoId, dir, onProgress);
+        path = Platform.isAndroid
+            ? await _downloadWithAndroidYtDlp(videoId, dir, onProgress)
+            : await _downloadWithYtDlp(videoId, dir, onProgress);
       } catch (e) {
         ytDlpError = e; // on retente avec la bibliothèque Dart
       }
@@ -209,6 +256,10 @@ class YoutubeService {
 
   /// Met à jour yt-dlp (YouTube change souvent, yt-dlp suit).
   Future<String> updateYtDlp() async {
+    if (Platform.isAndroid) {
+      final r = await _android.invokeMethod<String>('update');
+      return r ?? 'yt-dlp à jour.';
+    }
     final bin = await _ytDlpBinary();
     if (!await bin.exists()) {
       await installYtDlp();
@@ -223,7 +274,9 @@ class YoutubeService {
     if (!await bin.exists()) bin = await installYtDlp();
 
     final sep = Platform.pathSeparator;
+    final cookies = await _cookiesPath();
     final proc = await Process.start(bin.path, [
+      if (cookies != null) ...['--cookies', cookies],
       '-f', 'bestaudio[ext=m4a]/bestaudio',
       '--no-playlist',
       '--newline',
@@ -235,7 +288,9 @@ class YoutubeService {
 
     final percent = RegExp(r'\[download\]\s+([\d.]+)%');
     String? finalPath;
+    String? lastError;
     void onLine(String line) {
+      if (line.startsWith('ERROR')) lastError = line;
       final m = percent.firstMatch(line);
       if (m != null) {
         onProgress?.call((double.tryParse(m.group(1)!) ?? 0) / 100);
@@ -249,8 +304,26 @@ class YoutubeService {
     final code = await proc.exitCode;
     await out.cancel();
     await err.cancel();
-    if (code != 0 || finalPath == null) throw Exception('yt-dlp a échoué (code $code)');
+    if (code != 0 || finalPath == null) throw Exception(lastError ?? 'yt-dlp a échoué (code $code)');
     return finalPath!;
+  }
+
+  Future<String> _downloadWithAndroidYtDlp(String id, Directory dir, void Function(double)? onProgress) async {
+    if (onProgress != null) _androidProgress[id] = onProgress;
+    try {
+      final path = await _android.invokeMethod<String>('download', {
+        'id': id,
+        'url': 'https://www.youtube.com/watch?v=$id',
+        'dir': dir.path,
+        'cookies': await _cookiesPath(),
+      });
+      if (path == null) throw Exception('yt-dlp n\'a produit aucun fichier.');
+      return path;
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? e.code);
+    } finally {
+      _androidProgress.remove(id);
+    }
   }
 
   // ---------- Pochette ----------

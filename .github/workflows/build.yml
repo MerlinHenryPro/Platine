@@ -44,7 +44,7 @@ jobs:
             echo "::warning::Secret ANDROID_SIGNING_KEYSTORE absent : APK signé avec une clé temporaire."
           fi
       - run: flutter pub get
-      - run: flutter build apk --release --build-number=${{ github.run_number }} $DART_DEFINES
+      - run: flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} $DART_DEFINES
       - name: Préparer la release
         if: github.ref == 'refs/heads/main'
         run: |

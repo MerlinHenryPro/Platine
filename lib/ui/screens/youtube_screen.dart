@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -75,6 +76,26 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
     }
   }
 
+  Future<void> _importCookies() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final yt = context.read<YoutubeService>();
+    final files = await FilePicker.pickFiles(dialogTitle: 'Fichier cookies.txt');
+    final path = files.isEmpty ? null : files.first.path;
+    if (path == null) return;
+    try {
+      await yt.importCookies(path);
+      messenger.showSnackBar(const SnackBar(content: Text('Cookies YouTube importés.')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e'.replaceFirst('Exception: ', ''))));
+    }
+  }
+
+  Future<void> _clearCookies() async {
+    final messenger = ScaffoldMessenger.of(context);
+    await context.read<YoutubeService>().clearCookies();
+    messenger.showSnackBar(const SnackBar(content: Text('Cookies supprimés.')));
+  }
+
   Future<void> _updateYtDlp() async {
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(const SnackBar(content: Text('Mise à jour de yt-dlp…')));
@@ -105,13 +126,24 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
                     icon: Icon(Icons.arrow_back_rounded, color: theme.paper),
                     onPressed: () => Navigator.pop(context),
                   ),
-                  Text('Importer depuis YouTube', style: theme.display(24)),
-                  const Spacer(),
-                  if (desktop)
-                    IconButton(
-                      tooltip: 'Mettre à jour yt-dlp',
-                      icon: Icon(Icons.system_update_alt_rounded, color: theme.paper),
-                      onPressed: _updateYtDlp,
+                  Expanded(
+                    child: Text('Importer depuis YouTube',
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.display(24)),
+                  ),
+                  if (desktop || Platform.isAndroid)
+                    PopupMenuButton<String>(
+                      icon: Icon(Icons.more_vert_rounded, color: theme.paper),
+                      color: const Color(0xFF2A201B),
+                      onSelected: (v) => switch (v) {
+                        'update' => _updateYtDlp(),
+                        'cookies' => _importCookies(),
+                        _ => _clearCookies(),
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'update', child: Text('Mettre à jour yt-dlp')),
+                        PopupMenuItem(value: 'cookies', child: Text('Importer des cookies YouTube…')),
+                        PopupMenuItem(value: 'clear', child: Text('Supprimer les cookies')),
+                      ],
                     ),
                 ],
               ),

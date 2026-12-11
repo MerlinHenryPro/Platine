@@ -96,6 +96,10 @@ void _android() {
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -134,6 +138,66 @@ class MainActivity : AudioServiceActivity() {
                     result.error("INSTALL", e.message, null)
                 }
             }
+
+        // yt-dlp embarqué (youtubedl-android) : téléchargement YouTube fiable sur Android.
+        val ytdlp = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "platine/ytdlp")
+        ytdlp.setMethodCallHandler { call, result ->
+            val main = Handler(Looper.getMainLooper())
+            when (call.method) {
+                "download" -> Thread {
+                    try {
+                        ensureYtDlp()
+                        val id = call.argument<String>("id")!!
+                        val dir = File(call.argument<String>("dir")!!).apply { mkdirs() }
+                        val request = YoutubeDLRequest(call.argument<String>("url")!!)
+                        request.addOption("-f", "bestaudio[ext=m4a]/bestaudio")
+                        request.addOption("--no-playlist")
+                        request.addOption("-o", dir.absolutePath + "/%(id)s.%(ext)s")
+                        call.argument<String>("cookies")?.let { request.addOption("--cookies", it) }
+                        YoutubeDL.execute(request, "platine-\$id") { progress, _, _ ->
+                            main.post {
+                                ytdlp.invokeMethod("progress", mapOf("id" to id, "progress" to progress.toDouble()))
+                            }
+                        }
+                        val file = dir.listFiles()
+                            ?.filter { it.name.startsWith("\$id.") && !it.name.endsWith(".part") }
+                            ?.maxByOrNull { it.lastModified() }
+                        main.post {
+                            if (file != null) result.success(file.absolutePath)
+                            else result.error("YTDLP", "Fichier introuvable après le téléchargement.", null)
+                        }
+                    } catch (e: Exception) {
+                        val msg = e.message?.lines()?.lastOrNull { it.startsWith("ERROR") } ?: e.message
+                        main.post { result.error("YTDLP", msg, null) }
+                    }
+                }.start()
+                "update" -> Thread {
+                    try {
+                        ensureYtDlp()
+                        val status = YoutubeDL.updateYoutubeDL(applicationContext)
+                        main.post {
+                            result.success(
+                                if (status == YoutubeDL.UpdateStatus.DONE) "yt-dlp mis à jour."
+                                else "yt-dlp est déjà à jour."
+                            )
+                        }
+                    } catch (e: Exception) {
+                        main.post { result.error("YTDLP", e.message, null) }
+                    }
+                }.start()
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private var ytdlpReady = false
+
+    @Synchronized
+    private fun ensureYtDlp() {
+        if (!ytdlpReady) {
+            YoutubeDL.init(applicationContext)
+            ytdlpReady = true
+        }
     }
 }
 ''');
@@ -145,6 +209,9 @@ class MainActivity : AudioServiceActivity() {
   File('${xmlDir.path}/platine_paths.xml').writeAsStringSync(
       '<?xml version="1.0" encoding="utf-8"?>\n<paths>\n    <cache-path name="cache" path="." />\n</paths>\n');
   var mf = manifest.readAsStringSync();
+  if (!mf.contains('extractNativeLibs')) {
+    mf = mf.replaceFirst('<application', '<application android:extractNativeLibs="true"');
+  }
   if (!mf.contains('platine.fileprovider')) {
     mf = mf.replaceFirst('</application>', '''        <provider
             android:name="androidx.core.content.FileProvider"
@@ -164,7 +231,20 @@ class MainActivity : AudioServiceActivity() {
   if (gradle.existsSync()) {
     final g = gradle.readAsStringSync();
     if (!g.contains('androidx.core:core')) {
-      gradle.writeAsStringSync('$g\ndependencies {\n    implementation("androidx.core:core-ktx:1.13.1")\n}\n');
+      gradle.writeAsStringSync('''$g
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    // yt-dlp + Python embarqués (même bibliothèque que l'appli Seal)
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+}
+
+android {
+    // On ne livre que l'ARM 64 bits (tous les téléphones récents) : APK bien plus léger.
+    defaultConfig { ndk { abiFilters += listOf("arm64-v8a") } }
+    // youtubedl-android exécute Python depuis les bibliothèques natives extraites.
+    packaging { jniLibs { useLegacyPackaging = true } }
+}
+''');
     }
   }
 }
