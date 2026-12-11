@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:provider/provider.dart';
 
 import 'services/audio_handler.dart';
+import 'services/crash_log.dart';
 import 'services/library_service.dart';
 import 'services/sync_service.dart';
 import 'services/update_service.dart';
@@ -17,6 +19,10 @@ import 'ui/screens/sync_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  PlatformDispatcher.instance.onError = (error, stack) {
+    CrashLog.write(error, stack);
+    return false;
+  };
 
   // Sur Windows/Linux, just_audio passe par libmpv (media_kit).
   if (Platform.isWindows || Platform.isLinux) {
