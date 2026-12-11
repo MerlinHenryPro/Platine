@@ -13,7 +13,9 @@ import '../widgets/track_tile.dart';
 import 'artist_screen.dart';
 import 'metadata_screen.dart';
 import 'player_screen.dart';
+import '../widgets/sort_bar.dart';
 import 'track_actions.dart';
+import 'track_picker_screen.dart';
 
 /// Pochette ouverte : le disque sort de la pochette, puis la liste des morceaux,
 /// chacun sous forme de petit vinyle avec son étiquette.
@@ -117,12 +119,18 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
     _sleeveId = sleeve.id;
     _trackIds = [for (final t in sleeve.tracks) t.id];
     final playlist = playlistOfSleeve(lib, sleeve);
+    // Playlist : ordre perso (réordonnable) ou tri choisi.
+    final tracks = playlist == null ? sleeve.tracks : sortTracks(lib, 'playlistTracks', sleeve.tracks, def: 'custom');
+    final customOrder =
+        playlist != null &&
+        (lib.pref<String>('sort.playlistTracks') ?? 'custom') == 'custom' &&
+        lib.pref<bool>('desc.playlistTracks') != true;
     final width = MediaQuery.sizeOf(context).width;
     final cover = (width * 0.55).clamp(160.0, 280.0);
 
     Future<void> playFrom(int i) async {
-      if (sleeve.tracks.isEmpty) return;
-      await audio.playTracks(sleeve.tracks, startIndex: i, label: sleeve.title);
+      if (tracks.isEmpty) return;
+      await audio.playTracks(tracks, startIndex: i, label: sleeve.title);
       if (context.mounted) Navigator.of(context).push(PlayerScreen.route());
     }
 
@@ -149,6 +157,11 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                         },
                       ),
                     if (playlist != null) ...[
+                      IconButton(
+                        tooltip: 'Ajouter des titres',
+                        icon: Icon(Icons.playlist_add_rounded, color: theme.paper),
+                        onPressed: () => pickTracksFor(context, playlist),
+                      ),
                       IconButton(
                         tooltip: 'Renommer / changer l\'emoji',
                         icon: Icon(Icons.edit_rounded, color: theme.paper),
@@ -178,9 +191,14 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                     ],
                     IconButton(
                       icon: Icon(Icons.more_vert_rounded, color: theme.paper),
-                      onPressed: sleeve.tracks.isEmpty
+                      onPressed: sleeve.tracks.isEmpty && playlist == null
                           ? null
-                          : () => showListActions(context, sleeve.tracks, label: sleeve.title),
+                          : () => showListActions(
+                              context,
+                              tracks,
+                              label: sleeve.title,
+                              onAddTracks: playlist == null ? null : () => pickTracksFor(context, playlist),
+                            ),
                     ),
                   ],
                 ),
@@ -225,7 +243,12 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                                   boxShadow: [BoxShadow(color: Colors.black, blurRadius: 18, offset: Offset(6, 6))],
                                 ),
                                 child: playlist != null
-                                    ? PlaylistCover(emoji: playlist.emoji, name: playlist.name, coverPath: sleeve.coverPath, size: cover)
+                                    ? PlaylistCover(
+                                        emoji: playlist.emoji,
+                                        name: playlist.name,
+                                        coverPath: sleeve.coverPath,
+                                        size: cover,
+                                      )
                                     : CoverArt(path: sleeve.coverPath, title: sleeve.title, theme: theme, size: cover),
                               ),
                             ),
@@ -247,7 +270,7 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                       if (playlist != null)
                         Text(
                           sleeve.tracks.isEmpty
-                              ? 'Vide pour l\'instant : ajoute des titres avec « ⋮ » › Ajouter à une playlist'
+                              ? 'Vide pour l\'instant'
                               : '${sleeve.tracks.length} titres · ${formatDuration(sleeve.duration)}',
                           style: theme.body(16, color: theme.neonAlt),
                         )
@@ -256,8 +279,12 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                           onTap: () => Navigator.of(context).push(ArtistScreen.route(sleeve.subtitle)),
                           child: Text(
                             [sleeve.subtitle, if (sleeve.year != null) '${sleeve.year}'].join(' · '),
-                            style: theme.body(18, color: theme.neonAlt).copyWith(decoration: TextDecoration.underline,
-                                decorationColor: theme.neonAlt.withValues(alpha: 0.4)),
+                            style: theme
+                                .body(18, color: theme.neonAlt)
+                                .copyWith(
+                                  decoration: TextDecoration.underline,
+                                  decorationColor: theme.neonAlt.withValues(alpha: 0.4),
+                                ),
                           ),
                         ),
                       const SizedBox(height: 12),
@@ -266,16 +293,26 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                           FilledButton.icon(
                             onPressed: sleeve.tracks.isEmpty
                                 ? null
-                                : () => audio.playTracks(sleeve.tracks, label: sleeve.title, shuffle: false),
+                                : () => audio.playTracks(tracks, label: sleeve.title, shuffle: false),
                             icon: const Icon(Icons.play_arrow_rounded),
                             label: const Text('Écouter'),
                           ),
                           const SizedBox(width: 10),
                           OutlinedButton.icon(
-                            onPressed: sleeve.tracks.isEmpty ? null : () => audio.playShuffled(sleeve.tracks, label: sleeve.title),
+                            onPressed: sleeve.tracks.isEmpty
+                                ? null
+                                : () => audio.playShuffled(tracks, label: sleeve.title),
                             icon: const Icon(Icons.shuffle_rounded),
                             label: const Text('Aléatoire'),
                           ),
+                          if (playlist != null) ...[
+                            const SizedBox(width: 10),
+                            OutlinedButton.icon(
+                              onPressed: () => pickTracksFor(context, playlist),
+                              icon: const Icon(Icons.add_rounded),
+                              label: const Text('Ajouter des titres'),
+                            ),
+                          ],
                         ],
                       ),
                     ],
@@ -283,12 +320,21 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                 ),
               ),
               if (playlist != null)
-                // Playlist : on réordonne en glissant la poignée.
+                SliverToBoxAdapter(
+                  child: SortBar(
+                    tab: 'playlistTracks',
+                    def: 'custom',
+                    count: customOrder ? 'Glisse ≡ pour réordonner' : '',
+                    options: const {'custom': 'Ordre de la playlist', ...trackSortLabels},
+                  ),
+                ),
+              if (playlist != null)
+                // Playlist : on réordonne en glissant la poignée (en ordre perso).
                 SliverReorderableList(
-                  itemCount: sleeve.tracks.length,
+                  itemCount: tracks.length,
                   onReorderItem: (from, to) => lib.movePlaylistTrack(playlist, from, to),
                   itemBuilder: (context, i) {
-                    final t = sleeve.tracks[i];
+                    final t = tracks[i];
                     return Material(
                       key: ValueKey(t.id),
                       type: MaterialType.transparency,
@@ -296,13 +342,15 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                         track: t,
                         actionsContext: TrackContext(playlist: playlist),
                         onTap: () => playFrom(i),
-                        trailing: ReorderableDragStartListener(
-                          index: i,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            child: Icon(Icons.drag_handle_rounded, color: theme.paper.withValues(alpha: 0.6)),
-                          ),
-                        ),
+                        trailing: !customOrder
+                            ? null
+                            : ReorderableDragStartListener(
+                                index: i,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  child: Icon(Icons.drag_handle_rounded, color: theme.paper.withValues(alpha: 0.6)),
+                                ),
+                              ),
                       ),
                     );
                   },
@@ -330,13 +378,19 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(18)),
-                                  Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                      style: theme.body(14, color: theme.paper.withValues(alpha: 0.6))),
+                                  Text(
+                                    t.artist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                                  ),
                                 ],
                               ),
                             ),
-                            Text(t.durationMs > 0 ? formatDuration(t.duration) : '',
-                                style: theme.body(14, color: theme.paper.withValues(alpha: 0.6))),
+                            Text(
+                              t.durationMs > 0 ? formatDuration(t.duration) : '',
+                              style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                            ),
                             IconButton(
                               icon: Icon(Icons.more_vert_rounded, color: theme.paper.withValues(alpha: 0.7)),
                               onPressed: () => showTrackActions(context, t, from: TrackContext(albumId: sleeve.id)),

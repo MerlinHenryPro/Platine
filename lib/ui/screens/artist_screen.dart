@@ -7,6 +7,7 @@ import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/shelf_row.dart';
+import '../widgets/sort_bar.dart';
 import '../widgets/sticker.dart';
 import '../widgets/track_tile.dart';
 import 'track_actions.dart';
@@ -23,7 +24,7 @@ class ArtistScreen extends StatelessWidget {
     final theme = context.read<PlatineTheme>();
     final lib = context.watch<LibraryService>();
     final audio = context.read<PlatineAudioHandler>();
-    final tracks = lib.tracksOfArtist(name);
+    final tracks = sortTracks(lib, 'artistTracks', lib.tracksOfArtist(name), def: 'album');
     final albums = lib.albumsOfArtist(name);
     final singles = tracks.where((t) => t.isLoose).length;
 
@@ -100,8 +101,13 @@ class ArtistScreen extends StatelessWidget {
               ],
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 22, 16, 8),
-                  child: Sticker('Titres', theme: theme),
+                  padding: const EdgeInsets.only(top: 14),
+                  child: SortBar(
+                    tab: 'artistTracks',
+                    def: 'album',
+                    count: '${tracks.length} titre${tracks.length > 1 ? 's' : ''}',
+                    options: trackSortLabels,
+                  ),
                 ),
               ),
               SliverToBoxAdapter(

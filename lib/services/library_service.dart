@@ -13,9 +13,7 @@ import '../models/sleeve.dart';
 import '../models/track.dart';
 import 'metadata_service.dart';
 
-const _audioExtensions = {
-  'mp3', 'mp4', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wav',
-};
+const _audioExtensions = {'mp3', 'mp4', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wav'};
 
 /// La collection : import de fichiers locaux, lecture des tags,
 /// regroupement en pochettes (albums/playlists) et cassettes (morceaux seuls).
@@ -69,11 +67,13 @@ class LibraryService extends ChangeNotifier {
 
   Future<void> _save() async {
     final f = File('${_dataDir.path}/library.json');
-    await f.writeAsString(jsonEncode({
-      'tracks': _tracks.values.map((t) => t.toJson()).toList(),
-      'playlists': _playlists.map((p) => p.toJson()).toList(),
-      'settings': {'autoFillOnImport': autoFillOnImport, 'prefs': _prefs},
-    }));
+    await f.writeAsString(
+      jsonEncode({
+        'tracks': _tracks.values.map((t) => t.toJson()).toList(),
+        'playlists': _playlists.map((p) => p.toJson()).toList(),
+        'settings': {'autoFillOnImport': autoFillOnImport, 'prefs': _prefs},
+      }),
+    );
   }
 
   // ---------- Import ----------
@@ -137,9 +137,7 @@ class LibraryService extends ChangeNotifier {
 
   Future<Track> _readTrack(String id, String path) async {
     final fileName = path.split(Platform.pathSeparator).last;
-    final fallbackTitle = fileName.contains('.')
-        ? fileName.substring(0, fileName.lastIndexOf('.'))
-        : fileName;
+    final fallbackTitle = fileName.contains('.') ? fileName.substring(0, fileName.lastIndexOf('.')) : fileName;
     try {
       final m = readMetadata(File(path), getImage: true);
       String? coverPath;
@@ -247,8 +245,14 @@ class LibraryService extends ChangeNotifier {
 
   /// Réécrit les tags du fichier, hors du fil de l'interface.
   Future<String?> writeTags(Track t, {Uint8List? coverBytes, bool removeCover = false}) async {
-    final path = t.path, title = t.title, artist = t.artist, album = t.album,
-        albumArtist = t.albumArtist, trackNumber = t.trackNumber, year = t.year, genre = t.genre;
+    final path = t.path,
+        title = t.title,
+        artist = t.artist,
+        album = t.album,
+        albumArtist = t.albumArtist,
+        trackNumber = t.trackNumber,
+        year = t.year,
+        genre = t.genre;
     try {
       await Isolate.run(() {
         final file = File(path);
@@ -386,6 +390,22 @@ class LibraryService extends ChangeNotifier {
     return t;
   }
 
+  /// Supprime définitivement le fichier du morceau, puis le retire de la collection.
+  /// Renvoie un message d'erreur si le fichier n'a pas pu être supprimé.
+  Future<String?> deleteTrackFile(Track t) async {
+    if (t.path.startsWith('http')) return 'Ce morceau est sur un autre appareil : il ne peut pas être supprimé d\'ici.';
+    try {
+      final f = File(t.path);
+      if (await f.exists()) await f.delete();
+    } catch (e) {
+      return 'Impossible de supprimer le fichier ($e). Il est peut-être protégé par le système.';
+    }
+    final lyrics = _lyricsFile(t);
+    if (await lyrics.exists()) await lyrics.delete();
+    await removeTrack(t);
+    return null;
+  }
+
   Track? trackByPath(String path) => _tracks.values.where((t) => t.path == path).firstOrNull;
 
   Future<void> removeTrack(Track t) async {
@@ -399,36 +419,47 @@ class LibraryService extends ChangeNotifier {
 
   // ---------- Pochettes et cassettes ----------
 
-  /// Albums (regroupés par album + artiste d'album) puis playlists.
+  /// Albums (regroupés par nom d'album seulement, sans tenir compte de l'artiste
+  /// ni de la casse) puis playlists.
   List<Sleeve> get sleeves {
     final byAlbum = <String, List<Track>>{};
     for (final t in _tracks.values.where((t) => !t.isLoose)) {
-      final artist = t.albumArtist ?? t.artist;
-      byAlbum.putIfAbsent('${t.album}\u0000$artist', () => []).add(t);
+      byAlbum.putIfAbsent(Track.albumKey(t.album!), () => []).add(t);
     }
     final albums = byAlbum.entries.map((e) {
-      final parts = e.key.split('\u0000');
       final list = e.value
-        ..sort((a, b) => (a.trackNumber ?? 999).compareTo(b.trackNumber ?? 999));
+        ..sort((a, b) {
+          final r = (a.trackNumber ?? 999).compareTo(b.trackNumber ?? 999);
+          return r != 0 ? r : a.title.toLowerCase().compareTo(b.title.toLowerCase());
+        });
+      // Artiste affiché : l'artiste d'album le plus fréquent, sinon « Artistes divers ».
+      final counts = <String, int>{};
+      for (final t in list) {
+        final a = (t.albumArtist?.trim().isNotEmpty ?? false) ? t.albumArtist!.trim() : t.artist;
+        counts[a] = (counts[a] ?? 0) + 1;
+      }
+      final top = counts.entries.reduce((a, b) => b.value > a.value ? b : a);
+      final various = counts.length > 1 && top.value * 2 <= list.length;
       return Sleeve(
         id: 'album:${e.key}',
         kind: SleeveKind.album,
-        title: parts[0],
-        subtitle: parts[1],
+        title: list.first.album!.trim(),
+        subtitle: various ? 'Artistes divers' : top.key,
         tracks: list,
       );
-    }).toList()
-      ..sort((a, b) => a.subtitle.toLowerCase().compareTo(b.subtitle.toLowerCase()));
+    }).toList()..sort((a, b) => a.subtitle.toLowerCase().compareTo(b.subtitle.toLowerCase()));
 
     final playlists = _playlists
-        .map((p) => Sleeve(
-              id: 'playlist:${p.id}',
-              kind: SleeveKind.playlist,
-              title: p.name,
-              subtitle: '${p.trackIds.length} morceaux',
-              emoji: p.emoji,
-              tracks: playlistTracks(p),
-            ))
+        .map(
+          (p) => Sleeve(
+            id: 'playlist:${p.id}',
+            kind: SleeveKind.playlist,
+            title: p.name,
+            subtitle: '${p.trackIds.length} morceaux',
+            emoji: p.emoji,
+            tracks: playlistTracks(p),
+          ),
+        )
         .toList();
     return [...playlists, ...albums];
   }
@@ -513,7 +544,8 @@ class LibraryService extends ChangeNotifier {
   Map<String, List<Track>> get folders => _groupBy((t) => t.folder);
 
   /// Morceaux regroupés par genre.
-  Map<String, List<Track>> get genres => _groupBy((t) => t.genre?.trim().isNotEmpty == true ? t.genre!.trim() : 'Sans genre');
+  Map<String, List<Track>> get genres =>
+      _groupBy((t) => t.genre?.trim().isNotEmpty == true ? t.genre!.trim() : 'Sans genre');
 
   Map<String, List<Track>> _groupBy(String Function(Track) key) {
     final m = <String, List<Track>>{};
@@ -529,9 +561,7 @@ class LibraryService extends ChangeNotifier {
   /// Morceaux d'un artiste : ceux qu'il chante, plus ceux de ses albums.
   List<Track> tracksOfArtist(String name) {
     final n = name.toLowerCase();
-    return _tracks.values
-        .where((t) => t.artist.toLowerCase() == n || (t.albumArtist?.toLowerCase() == n))
-        .toList()
+    return _tracks.values.where((t) => t.artist.toLowerCase() == n || (t.albumArtist?.toLowerCase() == n)).toList()
       ..sort(compareAlbumOrder);
   }
 
