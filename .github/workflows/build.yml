@@ -98,6 +98,10 @@ jobs:
       - run: flutter create --platforms=windows --org fr.platine --project-name platine .
       - run: flutter pub get
       - run: flutter build windows --release --build-number=${{ github.run_number }} ${{ env.DART_DEFINES }} --dart-define=DISPLAY_VERSION=${{ needs.version.outputs.number }}
+      # Widget de barre des tâches (programme .NET Framework 4.8, déjà présent sur Windows 10/11),
+      # livré dans le sous-dossier barre\ de Platine.
+      - name: Compiler Platine Barre
+        run: dotnet build companion/windows/PlatineBarre/PlatineBarre.csproj -c Release -o build/windows/x64/runner/Release/barre
       - name: Zipper
         if: github.ref == 'refs/heads/main'
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath platine-windows.zip

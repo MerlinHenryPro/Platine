@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Platine Barre : widget de barre des tâches Windows (pochette, titre, visualiseur)
+    et panneau de contrôle de ce qui est joué sur le PC, quelle que soit l'appli
+    (sessions média Windows / SMTC). Tourne en arrière-plan avec une icône de notification.
+    .NET Framework 4.8 : déjà présent sur tout Windows 10/11, rien à installer.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>PlatineBarre</AssemblyName>
+    <RootNamespace>PlatineBarre</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Product>Platine</Product>
+    <AssemblyTitle>Platine Barre</AssemblyTitle>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- WinForms / GDI+ de .NET Framework, référencés directement (compile aussi hors de Windows). -->
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="Microsoft.CSharp" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Windows.SDK.Contracts" Version="10.0.22621.3233" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+  </ItemGroup>
+</Project>

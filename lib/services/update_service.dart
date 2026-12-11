@@ -197,6 +197,16 @@ class UpdateService {
     // BOM UTF-8 : sinon Windows PowerShell 5 lit mal les accents.
     await script.writeAsBytes([0xEF, 0xBB, 0xBF, ...utf8.encode(_windowsScript)], flush: true);
 
+    // Le widget de barre des tâches (barre\PlatineBarre.exe) verrouille ses fichiers :
+    // on le ferme pendant la copie, le script le relance ensuite.
+    final barre = File('${appDir.path}\\barre\\PlatineBarre.exe');
+    var restartBarre = false;
+    if (await barre.exists()) {
+      final r = await Process.run('tasklist', ['/FO', 'CSV', '/NH']);
+      restartBarre = '${r.stdout}'.toLowerCase().contains('platinebarre.exe');
+      if (restartBarre) await Process.run(barre.path, ['--quit']);
+    }
+
     await Process.start(
       'powershell.exe',
       [
@@ -210,6 +220,7 @@ class UpdateService {
         '-Target', appDir.path,
         '-Exe', Platform.resolvedExecutable,
         '-Log', '${work.path}\\update.log',
+        '-Barre', restartBarre ? '1' : '0',
       ],
       mode: ProcessStartMode.detached,
     );
@@ -231,11 +242,12 @@ class UpdateService {
 
 /// Script de mise à jour Windows (voir [UpdateService._installWindows]).
 const _windowsScript = r'''
-param([int]$AppPid, [string]$Zip, [string]$Stage, [string]$Target, [string]$Exe, [string]$Log)
+param([int]$AppPid, [string]$Zip, [string]$Stage, [string]$Target, [string]$Exe, [string]$Log, [string]$Barre = '0')
 $ErrorActionPreference = 'Stop'
 try {
   # 1. Attendre que Platine soit fermé (ses fichiers sont verrouillés tant qu'il tourne).
   Wait-Process -Id $AppPid -Timeout 60 -ErrorAction SilentlyContinue
+  Get-Process -Name 'PlatineBarre' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Milliseconds 700
   # 2. Extraire la nouvelle version à côté.
   if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
@@ -249,6 +261,11 @@ try {
 } catch {
   "Mise à jour impossible : $($_.Exception.Message)" | Out-File -LiteralPath $Log -Encoding utf8
 }
-# 4. Relancer Platine (nouvelle version, ou l'ancienne si la copie a échoué).
+# 4. Relancer Platine (nouvelle version, ou l'ancienne si la copie a échoué)
+#    et le widget de barre des tâches s'il tournait.
+$barreExe = Join-Path $Target 'barre\PlatineBarre.exe'
+if ($Barre -eq '1' -and (Test-Path -LiteralPath $barreExe)) {
+  Start-Process -FilePath $barreExe -ArgumentList '--background' -WorkingDirectory (Split-Path $barreExe)
+}
 Start-Process -FilePath $Exe -WorkingDirectory $Target
 ''';
