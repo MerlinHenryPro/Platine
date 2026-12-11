@@ -370,7 +370,7 @@ class LibraryService extends ChangeNotifier {
 
   /// Morceau reçu d'un autre appareil : on lit ses tags puis on garde
   /// les infos de l'appareil d'origine (titre, artiste, album… éventuellement corrigés).
-  Future<void> importReceived(String path, Map<String, dynamic> meta, {String? coverPath}) async {
+  Future<Track> importReceived(String path, Map<String, dynamic> meta, {String? coverPath}) async {
     final id = sha1.convert(utf8.encode(path)).toString().substring(0, 16);
     final t = await _readTrack(id, path);
     String? str(String k) {
@@ -386,6 +386,7 @@ class LibraryService extends ChangeNotifier {
     if (t.durationMs == 0) t.durationMs = meta['durationMs'] as int? ?? 0;
     t.coverPath ??= coverPath;
     await addTrack(t);
+    return t;
   }
 
   /// Supprime définitivement le fichier du morceau, puis le retire de la collection.
@@ -403,6 +404,8 @@ class LibraryService extends ChangeNotifier {
     await removeTrack(t);
     return null;
   }
+
+  Track? trackByPath(String path) => _tracks.values.where((t) => t.path == path).firstOrNull;
 
   Future<void> removeTrack(Track t) async {
     _tracks.remove(t.id);

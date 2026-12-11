@@ -71,6 +71,25 @@ void _android() {
     manifest.writeAsStringSync(m);
   }
 
+  // Synchro en arrière-plan : service de premier plan (flutter_foreground_task)
+  // qui garde Platine joignable quand l'appli est réduite.
+  if (!m.contains('com.pravera.flutter_foreground_task.service.ForegroundService')) {
+    m = m.replaceFirstMapped(RegExp(r'<manifest[^>]*>'),
+        (x) => '${x[0]}\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>');
+    m = m.replaceFirst('</application>', '''        <service
+            android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false"
+            android:stopWithTask="true">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Synchronisation de la musique avec les autres appareils de l'utilisateur sur le Wi-Fi local"/>
+        </service>
+    </application>''');
+    manifest.writeAsStringSync(m);
+    stdout.writeln('AndroidManifest.xml : service de synchro en arrière-plan.');
+  }
+
   // compileSdk 37 : exigé par permission_handler_android.
   final gradle = File('android/app/build.gradle.kts');
   if (gradle.existsSync()) {
