@@ -11,11 +11,36 @@ on:
 permissions:
   contents: write
 
+# Une compilation à la fois par branche : le numéro de version affiché se calcule
+# à partir de la release précédente, il ne faut pas que deux builds le lisent en même temps.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
+  # BUILD_NUMBER (run_number) : interne, toujours croissant, sert à comparer les versions
+  # et de versionCode Android. Il saute aussi pour les builds de test lancés à la main.
+  # DISPLAY_VERSION : le numéro montré dans l'appli, +1 à chaque publication sur main.
   DART_DEFINES: --dart-define=BUILD_NUMBER=${{ github.run_number }} --dart-define=GITHUB_REPO=${{ github.repository }}
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.v.outputs.number }}
+    steps:
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev=$(gh release download apk-latest -R ${{ github.repository }} -p version.json -O - 2>/dev/null || echo '{}')
+          # Première fois : on repart de la moitié de l'ancien numéro.
+          n=$(echo "$prev" | jq -r 'if .version then .version + 1 elif .build then (.build / 2 | floor) + 1 else 1 end')
+          echo "Version affichée : $n"
+          echo "number=$n" >> "$GITHUB_OUTPUT"
+
   android:
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,24 +69,25 @@ jobs:
             echo "::warning::Secret ANDROID_SIGNING_KEYSTORE absent : APK signé avec une clé temporaire."
           fi
       - run: flutter pub get
-      - run: flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} $DART_DEFINES
+      - run: flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} $DART_DEFINES --dart-define=DISPLAY_VERSION=${{ needs.version.outputs.number }}
       - name: Préparer la release
         if: github.ref == 'refs/heads/main'
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk platine.apk
-          echo '{"build": ${{ github.run_number }}, "commit": "${{ github.sha }}"}' > version.json
+          echo '{"build": ${{ github.run_number }}, "version": ${{ needs.version.outputs.number }}, "commit": "${{ github.sha }}"}' > version.json
       - uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main'
         with:
           tag_name: apk-latest
           name: Dernière version
-          body: Compilé automatiquement à chaque modification de main (build ${{ github.run_number }}).
+          body: Compilé automatiquement à chaque modification de main (version ${{ needs.version.outputs.number }}, build ${{ github.run_number }}).
           prerelease: true
           files: |
             platine.apk
             version.json
 
   windows:
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,7 +97,7 @@ jobs:
           cache: true
       - run: flutter create --platforms=windows --org fr.platine --project-name platine .
       - run: flutter pub get
-      - run: flutter build windows --release --build-number=${{ github.run_number }} ${{ env.DART_DEFINES }}
+      - run: flutter build windows --release --build-number=${{ github.run_number }} ${{ env.DART_DEFINES }} --dart-define=DISPLAY_VERSION=${{ needs.version.outputs.number }}
       - name: Zipper
         if: github.ref == 'refs/heads/main'
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath platine-windows.zip

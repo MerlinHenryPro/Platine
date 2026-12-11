@@ -36,7 +36,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _update = context.read<UpdateService>().available.value;
-    if (_update != null) _status = 'Version ${_update!.build} disponible.';
+    if (_update != null) _status = 'Version ${_update!.version} disponible.';
+    // Windows : si la dernière mise à jour a échoué, on le dit ici.
+    context.read<UpdateService>().lastWindowsUpdateError().then((err) {
+      if (mounted && err != null) setState(() => _status = err);
+    });
     CrashLog.read().then((c) {
       if (mounted) setState(() => _crash = c);
     });
@@ -63,7 +67,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final u = await updates.check();
       setState(() {
         _update = u;
-        _status = u == null ? 'Platine est à jour.' : 'Version ${u.build} disponible.';
+        _status = u == null ? 'Platine est à jour.' : 'Version ${u.version} disponible.';
       });
     } catch (e) {
       setState(() => _status = '$e'.replaceFirst('Exception: ', ''));
@@ -82,7 +86,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
     try {
       await context.read<UpdateService>().downloadAndInstall(u, onProgress: (p) {
-        if (mounted) setState(() => _progress = p);
+        if (!mounted) return;
+        setState(() {
+          _progress = p;
+          // Windows : une fois téléchargée, Platine se ferme et se relance tout seul.
+          if (p >= 1 && Platform.isWindows) _status = 'Installation… Platine va redémarrer.';
+        });
       });
       setState(() => _status = 'Installation lancée.');
     } catch (e) {
@@ -153,7 +162,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Text('Mises à jour', style: theme.display(22)),
                     const SizedBox(height: 4),
                     Text(
-                      'Version installée : ${kBuildNumber == 0 ? 'développement' : kBuildNumber}  ·  dépôt $kGithubRepo',
+                      'Version installée : $installedVersionLabel  ·  dépôt $kGithubRepo',
                       style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
                     ),
                     const SizedBox(height: 14),
@@ -365,7 +374,7 @@ class _UpdateCheckerState extends State<UpdateChecker> with WidgetsBindingObserv
       messenger.showMaterialBanner(MaterialBanner(
         backgroundColor: const Color(0xFF2A201B),
         leading: const Icon(Icons.system_update_rounded),
-        content: Text('Nouvelle version de Platine disponible (${u.build}).'),
+        content: Text('Nouvelle version de Platine disponible (${u.version}).'),
         actions: [
           TextButton(onPressed: messenger.hideCurrentMaterialBanner, child: const Text('Plus tard')),
           FilledButton(
