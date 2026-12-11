@@ -9,6 +9,7 @@ import '../../services/youtube_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import '../widgets/track_tile.dart' show formatDuration;
+import 'youtube_login_screen.dart';
 
 /// Le « comptoir d'import » : chercher ou coller un lien YouTube,
 /// télécharger l'audio, qui rejoint la collection (en cassette si pas d'album).
@@ -70,10 +71,27 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
       ));
     } catch (e) {
       if (mounted) setState(() => _failed.add(r.id));
-      messenger.showSnackBar(SnackBar(content: Text('Échec du téléchargement : $e')));
+      final bot = '$e'.contains('not a bot') || '$e'.contains('Sign in');
+      messenger.showSnackBar(SnackBar(
+        duration: Duration(seconds: bot ? 10 : 4),
+        content: Text(bot
+            ? 'YouTube demande une connexion (souvent à cause d\'un VPN). Connecte-toi, puis relance le téléchargement.'
+            : 'Échec du téléchargement : $e'),
+        action: bot && Platform.isAndroid ? SnackBarAction(label: 'Se connecter', onPressed: _login) : null,
+      ));
     } finally {
       if (mounted) setState(() => _progress.remove(r.id));
     }
+  }
+
+  Future<void> _login() async {
+    await Navigator.of(context).push(YoutubeLoginScreen.route());
+  }
+
+  Future<void> _logout() async {
+    final messenger = ScaffoldMessenger.of(context);
+    await context.read<YoutubeService>().signOut();
+    messenger.showSnackBar(const SnackBar(content: Text('Déconnecté de YouTube.')));
   }
 
   Future<void> _importCookies() async {
@@ -135,14 +153,20 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
                       icon: Icon(Icons.more_vert_rounded, color: theme.paper),
                       color: const Color(0xFF2A201B),
                       onSelected: (v) => switch (v) {
+                        'login' => _login(),
+                        'logout' => _logout(),
                         'update' => _updateYtDlp(),
                         'cookies' => _importCookies(),
                         _ => _clearCookies(),
                       },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'update', child: Text('Mettre à jour yt-dlp')),
-                        PopupMenuItem(value: 'cookies', child: Text('Importer des cookies YouTube…')),
-                        PopupMenuItem(value: 'clear', child: Text('Supprimer les cookies')),
+                      itemBuilder: (_) => [
+                        if (Platform.isAndroid) ...const [
+                          PopupMenuItem(value: 'login', child: Text('Se connecter à YouTube')),
+                          PopupMenuItem(value: 'logout', child: Text('Se déconnecter de YouTube')),
+                        ],
+                        const PopupMenuItem(value: 'update', child: Text('Mettre à jour yt-dlp')),
+                        const PopupMenuItem(value: 'cookies', child: Text('Importer des cookies YouTube…')),
+                        const PopupMenuItem(value: 'clear', child: Text('Supprimer les cookies')),
                       ],
                     ),
                 ],

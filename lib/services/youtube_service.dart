@@ -57,6 +57,29 @@ class YoutubeService {
 
   Future<bool> hasCookies() async => (await _cookiesFile()).exists();
 
+  /// Cookies de la connexion intégrée (WebView Android), au format Netscape pour yt-dlp.
+  Future<bool> saveCookiesFromWebView() async {
+    final header = await _android.invokeMethod<String>('cookies');
+    if (header == null || header.isEmpty) return false;
+    final pairs = header.split(';').map((c) => c.trim()).where((c) => c.contains('=')).toList();
+    final loggedIn = pairs.any((c) => c.startsWith('SID=') || c.startsWith('__Secure-3PSID=') || c.startsWith('LOGIN_INFO='));
+    if (!loggedIn) return false;
+    final expiry = DateTime.now().add(const Duration(days: 180)).millisecondsSinceEpoch ~/ 1000;
+    final b = StringBuffer('# Netscape HTTP Cookie File\n');
+    for (final c in pairs) {
+      final i = c.indexOf('=');
+      b.writeln(['.youtube.com', 'TRUE', '/', 'TRUE', '$expiry', c.substring(0, i), c.substring(i + 1)].join('\t'));
+    }
+    await (await _cookiesFile()).writeAsString(b.toString());
+    return true;
+  }
+
+  /// Déconnexion : oublie les cookies (fichier + WebView).
+  Future<void> signOut() async {
+    await clearCookies();
+    if (Platform.isAndroid) await _android.invokeMethod<void>('clearCookies');
+  }
+
   Future<void> importCookies(String path) async {
     final content = await File(path).readAsString();
     if (!content.contains('youtube.com')) {

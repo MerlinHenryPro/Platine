@@ -175,34 +175,64 @@ class MainActivity : AudioServiceActivity() {
                 "download" -> Thread {
                     try {
                         ensureYtDlp()
+                        ensureFreshYtDlp()
                         val id = call.argument<String>("id")!!
+                        val url = call.argument<String>("url")!!
+                        val cookies = call.argument<String>("cookies")
                         val dir = File(call.argument<String>("dir")!!).apply { mkdirs() }
-                        val request = YoutubeDLRequest(call.argument<String>("url")!!)
-                        request.addOption("-f", "bestaudio[ext=m4a]/bestaudio")
-                        request.addOption("--no-playlist")
-                        request.addOption("-o", dir.absolutePath + "/%(id)s.%(ext)s")
-                        call.argument<String>("cookies")?.let { request.addOption("--cookies", it) }
-                        YoutubeDL.execute(request, "platine-\$id") { progress, _, _ ->
-                            main.post {
-                                ytdlp.invokeMethod("progress", mapOf("id" to id, "progress" to progress.toDouble()))
+                        // YouTube refuse régulièrement certains « clients » (403, contrôle anti-robot) :
+                        // on essaie le choix par défaut de yt-dlp puis plusieurs clients alternatifs.
+                        val clients = listOf<String?>(null, "android_vr", "tv_simply", "web_safari", "ios", "mweb")
+                        var lastError: Throwable? = null
+                        var file: File? = null
+                        for (client in clients) {
+                            try {
+                                val request = YoutubeDLRequest(url)
+                                request.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best")
+                                request.addOption("--no-playlist")
+                                request.addOption("--no-part")
+                                request.addOption("-o", dir.absolutePath + "/%(id)s.%(ext)s")
+                                if (cookies != null) request.addOption("--cookies", cookies)
+                                if (client != null) request.addOption("--extractor-args", "youtube:player_client=" + client)
+                                YoutubeDL.execute(request, "platine-\$id-" + (client ?: "default")) { progress, _, _ ->
+                                    main.post {
+                                        ytdlp.invokeMethod("progress", mapOf("id" to id, "progress" to progress.toDouble()))
+                                    }
+                                }
+                                file = dir.listFiles()
+                                    ?.filter { it.name.startsWith("\$id.") && !it.name.endsWith(".part") && it.length() > 0 }
+                                    ?.maxByOrNull { it.lastModified() }
+                                if (file != null) break
+                            } catch (e: Throwable) {
+                                lastError = e
                             }
                         }
-                        val file = dir.listFiles()
-                            ?.filter { it.name.startsWith("\$id.") && !it.name.endsWith(".part") }
-                            ?.maxByOrNull { it.lastModified() }
+                        val found = file
+                        val err = lastError
                         main.post {
-                            if (file != null) result.success(file.absolutePath)
-                            else result.error("YTDLP", "Fichier introuvable après le téléchargement.", null)
+                            if (found != null) result.success(found.absolutePath)
+                            else result.error("YTDLP",
+                                err?.message?.lines()?.lastOrNull { it.startsWith("ERROR") } ?: err?.message
+                                    ?: "Fichier introuvable après le téléchargement.", null)
                         }
                     } catch (e: Throwable) {
                         val msg = e.message?.lines()?.lastOrNull { it.startsWith("ERROR") } ?: e.message
                         main.post { result.error("YTDLP", msg, null) }
                     }
                 }.start()
+                "cookies" -> {
+                    val cm = android.webkit.CookieManager.getInstance()
+                    cm.flush()
+                    result.success(cm.getCookie("https://www.youtube.com"))
+                }
+                "clearCookies" -> {
+                    android.webkit.CookieManager.getInstance().removeAllCookies { result.success(null) }
+                }
                 "update" -> Thread {
                     try {
                         ensureYtDlp()
-                        val status = YoutubeDL.updateYoutubeDL(applicationContext)
+                        val status = YoutubeDL.updateYoutubeDL(applicationContext, YoutubeDL.UpdateChannel.NIGHTLY)
+                        getSharedPreferences("platine", MODE_PRIVATE).edit().putLong("ytdlpUpdated", System.currentTimeMillis()).apply()
                         main.post {
                             result.success(
                                 if (status == YoutubeDL.UpdateStatus.DONE) "yt-dlp mis à jour."
@@ -219,6 +249,19 @@ class MainActivity : AudioServiceActivity() {
     }
 
     private var ytdlpReady = false
+
+    // yt-dlp embarqué vieillit vite face à YouTube : mise à jour (nightly) au plus une fois par jour.
+    private fun ensureFreshYtDlp() {
+        val prefs = getSharedPreferences("platine", MODE_PRIVATE)
+        val last = prefs.getLong("ytdlpUpdated", 0)
+        if (System.currentTimeMillis() - last < 24L * 3600 * 1000) return
+        try {
+            YoutubeDL.updateYoutubeDL(applicationContext, YoutubeDL.UpdateChannel.NIGHTLY)
+            prefs.edit().putLong("ytdlpUpdated", System.currentTimeMillis()).apply()
+        } catch (_: Throwable) {
+            // Pas de réseau vers GitHub : on garde la version actuelle.
+        }
+    }
 
     @Synchronized
     private fun ensureYtDlp() {
