@@ -32,11 +32,38 @@ class SleeveScreen extends StatefulWidget {
 }
 
 class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderStateMixin {
+  // Le disque ne sort qu'une fois la pochette arrivée au centre (fin de la transition).
   late final AnimationController _slide =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 700))..forward();
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+  Animation<double>? _routeAnim;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim == _routeAnim) return;
+    _routeAnim?.removeStatusListener(_onRouteStatus);
+    _routeAnim = anim;
+    if (anim == null || anim.status == AnimationStatus.completed) {
+      _startRoll();
+    } else {
+      anim.addStatusListener(_onRouteStatus);
+    }
+  }
+
+  void _onRouteStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) _startRoll();
+  }
+
+  void _startRoll() {
+    Future.delayed(const Duration(milliseconds: 120), () {
+      if (mounted && !_slide.isAnimating && _slide.value == 0) _slide.forward();
+    });
+  }
 
   @override
   void dispose() {
+    _routeAnim?.removeStatusListener(_onRouteStatus);
     _slide.dispose();
     super.dispose();
   }
@@ -130,15 +157,23 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                   child: AnimatedBuilder(
                     animation: _slide,
                     builder: (context, _) {
-                      final t = Curves.easeOutBack.transform(_slide.value);
+                      // Le disque glisse hors de la pochette en roulant :
+                      // angle = distance parcourue / rayon.
+                      final t = Curves.easeOutCubic.transform(_slide.value);
+                      final sleeveShift = -cover * 0.22 * Curves.easeOut.transform((_slide.value * 1.6).clamp(0.0, 1.0));
+                      final travel = cover * 0.6 * t;
+                      final discX = sleeveShift + travel;
+                      final radius = cover * 0.95 / 2;
                       return Stack(
                         alignment: Alignment.center,
                         children: [
                           Transform.translate(
-                            offset: Offset(cover * 0.38 * t, 0),
+                            offset: Offset(discX, 0),
                             child: Transform.rotate(
-                              angle: t * 1.4,
-                              child: VinylDisc(
+                              angle: travel / radius,
+                              child: _slide.value == 0
+                                  ? SizedBox.square(dimension: cover * 0.95)
+                                  : VinylDisc(
                                 size: cover * 0.95,
                                 theme: theme,
                                 title: sleeve.title,
@@ -147,7 +182,7 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                             ),
                           ),
                           Transform.translate(
-                            offset: Offset(-cover * 0.22 * t, 0),
+                            offset: Offset(sleeveShift, 0),
                             child: Hero(
                               tag: 'sleeve-${sleeve.id}',
                               child: Container(
