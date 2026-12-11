@@ -78,29 +78,28 @@ class MetadataService {
   // ---------- Recherche ----------
 
   /// Cherche sur les deux sources en parallèle et trie par pertinence.
+  /// Seuls le titre du morceau et l'artiste servent de critères.
   Future<List<MetadataCandidate>> search({
     required String title,
     String? artist,
-    String? album,
-    int? durationMs,
   }) async {
     final q = title.trim();
     if (q.isEmpty) return [];
     final a = (artist == null || artist == 'Artiste inconnu') ? null : artist.trim();
     final results = await Future.wait([
-      _musicBrainz(q, a, album).catchError((_) => <MetadataCandidate>[]),
+      _musicBrainz(q, a).catchError((_) => <MetadataCandidate>[]),
       _itunes(q, a).catchError((_) => <MetadataCandidate>[]),
     ]);
     final all = [...results[0], ...results[1]];
     _fillGenresFromItunes(results[0], results[1]);
     for (final c in all) {
-      c.score = _score(c, q, a, album, durationMs);
+      c.score = _score(c, q, a);
     }
     all.sort((x, y) => y.score.compareTo(x.score));
     return all;
   }
 
-  Future<List<MetadataCandidate>> _musicBrainz(String title, String? artist, String? album) async {
+  Future<List<MetadataCandidate>> _musicBrainz(String title, String? artist) async {
     final wait = const Duration(milliseconds: 1100) - DateTime.now().difference(_lastMusicBrainz);
     if (!wait.isNegative) await Future<void>.delayed(wait);
     _lastMusicBrainz = DateTime.now();
@@ -108,7 +107,6 @@ class MetadataService {
     String esc(String s) => s.replaceAll(RegExp(r'([+\-&|!(){}\[\]^"~*?:\\/])'), r'\$1');
     final parts = ['recording:"${esc(title)}"'];
     if (artist != null) parts.add('artist:"${esc(artist)}"');
-    if (album != null && album.trim().isNotEmpty) parts.add('release:"${esc(album)}"');
     final uri = Uri.https('musicbrainz.org', '/ws/2/recording', {
       'query': parts.join(' AND '),
       'fmt': 'json',
@@ -223,24 +221,10 @@ class MetadataService {
     return out;
   }
 
-  /// Pertinence entre 0 et 1 : titre, artiste, album et durée.
-  static double _score(MetadataCandidate c, String title, String? artist, String? album, int? durationMs) {
-    var s = 0.55 * _similarity(c.title, title);
-    if (artist != null) {
-      s += 0.3 * _similarity(c.artist, artist);
-    } else {
-      s += 0.12;
-    }
-    if (durationMs != null && durationMs > 0 && c.durationMs != null) {
-      final diff = (c.durationMs! - durationMs).abs();
-      s += diff < 3000 ? 0.15 : (diff < 10000 ? 0.07 : -0.1);
-    } else {
-      s += 0.05;
-    }
-    if (album != null && album.isNotEmpty && c.album != null) {
-      s += 0.05 * _similarity(c.album!, album);
-    }
-    if (c.coverUrls.isNotEmpty) s += 0.02;
+  /// Pertinence entre 0 et 1, d'après le titre et l'artiste uniquement.
+  static double _score(MetadataCandidate c, String title, String? artist) {
+    var s = 0.65 * _similarity(c.title, title);
+    s += artist != null ? 0.35 * _similarity(c.artist, artist) : 0.15;
     return s;
   }
 

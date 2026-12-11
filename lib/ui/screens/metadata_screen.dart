@@ -98,10 +98,10 @@ class _MetadataScreenState extends State<MetadataScreen> {
       artist = g.artist ?? '';
     }
     if (_albumMode) {
-      // Pour un album, on cherche par son premier morceau dans cet album.
+      // Pour un album, on cherche par son premier morceau (titre + artiste).
       final t = _tracks.first;
       title = t.title;
-      artist = (_albumArtist.text.isNotEmpty ? _albumArtist.text : t.artist).trim();
+      artist = t.artist.trim();
     }
     setState(() {
       _searching = true;
@@ -112,8 +112,6 @@ class _MetadataScreenState extends State<MetadataScreen> {
       final r = await lib.metadata.search(
         title: title,
         artist: artist.isEmpty ? null : artist,
-        album: _album.text.trim().isEmpty ? null : _album.text.trim(),
-        durationMs: _albumMode ? null : _tracks.first.durationMs,
       );
       setState(() {
         _results = r.take(12).toList();
@@ -333,7 +331,7 @@ class _MetadataScreenState extends State<MetadataScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Cherche dans MusicBrainz et iTunes à partir des champs ci-dessus. '
+                      'Cherche dans MusicBrainz et iTunes à partir du titre et de l\'artiste uniquement. '
                       'Touche une proposition pour remplir le formulaire, puis enregistre.',
                       style: theme.body(13, color: muted),
                     ),

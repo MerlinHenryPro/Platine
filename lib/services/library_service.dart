@@ -328,7 +328,7 @@ class LibraryService extends ChangeNotifier {
     }
     final List<MetadataCandidate> found;
     try {
-      found = await metadata.search(title: title, artist: artist, album: t.album, durationMs: t.durationMs);
+      found = await metadata.search(title: title, artist: artist);
     } catch (_) {
       return false;
     }
