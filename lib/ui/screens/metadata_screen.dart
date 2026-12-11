@@ -186,7 +186,8 @@ class _MetadataScreenState extends State<MetadataScreen> {
   Widget build(BuildContext context) {
     final theme = context.read<PlatineTheme>();
     if (_tracks.isEmpty) {
-      return const Scaffold(body: Center(child: Text('Morceau introuvable')));
+      // Toujours un bouton retour : sur PC, pas de geste ni de touche système pour revenir.
+      return Scaffold(appBar: AppBar(), body: const Center(child: Text('Morceau introuvable')));
     }
     final card = BoxDecoration(
       color: const Color(0xFF221A16).withValues(alpha: 0.92),

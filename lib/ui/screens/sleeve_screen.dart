@@ -48,7 +48,8 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
     final audio = context.read<PlatineAudioHandler>();
     final sleeve = lib.sleeveById(widget.sleeveId);
     if (sleeve == null) {
-      return const Scaffold(body: Center(child: Text('Pochette introuvable')));
+      // Toujours un bouton retour : sur PC, pas de geste ni de touche système pour revenir.
+      return Scaffold(appBar: AppBar(), body: const Center(child: Text('Pochette introuvable')));
     }
     final playlist = playlistOfSleeve(lib, sleeve);
     final width = MediaQuery.sizeOf(context).width;
@@ -245,6 +246,7 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                     return InkWell(
                       onTap: () => playFrom(i),
                       onLongPress: () => showTrackActions(context, t, from: TrackContext(albumId: sleeve.id)),
+                      onSecondaryTap: () => showTrackActions(context, t, from: TrackContext(albumId: sleeve.id)),
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 6, 0, 6),
                         child: Row(

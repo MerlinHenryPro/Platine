@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/audio_handler.dart';
@@ -121,5 +123,29 @@ class Scrubber {
     audio.seek(target).then((_) {
       if (_wasPlaying && !engaged) audio.play();
     });
+  }
+}
+
+/// PC : la molette de la souris sur la platine ou la cassette avance ou recule
+/// de 5 s par cran, pour ne pas dépendre du glisser.
+class WheelSeek extends StatelessWidget {
+  final PlatineAudioHandler audio;
+  final Widget child;
+  const WheelSeek({super.key, required this.audio, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerSignal: (e) {
+        if (e is! PointerScrollEvent || e.scrollDelta.dy == 0 || audio.currentTrack == null) return;
+        final step = Duration(seconds: e.scrollDelta.dy > 0 ? 5 : -5);
+        final dur = audio.player.duration ?? Duration.zero;
+        var to = audio.livePosition + step;
+        if (to < Duration.zero) to = Duration.zero;
+        if (dur > Duration.zero && to > dur) to = dur;
+        audio.seek(to);
+      },
+      child: child,
+    );
   }
 }

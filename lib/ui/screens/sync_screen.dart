@@ -138,7 +138,10 @@ class SyncScreen extends StatelessWidget {
                     color: _card,
                     borderRadius: BorderRadius.circular(16),
                     clipBehavior: Clip.antiAlias,
-                    child: ListTile(
+                    child: GestureDetector(
+                      // Clic droit (PC) = appui long.
+                      onSecondaryTap: p.paired ? () => _forget(context, p) : null,
+                      child: ListTile(
                       leading: Icon(
                         p.name.toLowerCase().contains('pc') ? Icons.computer_rounded : Icons.devices_rounded,
                         color: p.online ? theme.neon : muted,
@@ -151,6 +154,7 @@ class SyncScreen extends StatelessWidget {
                       trailing: Icon(Icons.chevron_right_rounded, color: muted),
                       onTap: () => _open(context, p),
                       onLongPress: p.paired ? () => _forget(context, p) : null,
+                    ),
                     ),
                   ),
                 ),
