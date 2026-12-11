@@ -278,7 +278,7 @@ class LibraryService extends ChangeNotifier {
 
   /// Un morceau a-t-il besoin d'être complété ?
   bool needsInfo(Track t) =>
-      t.artist == 'Artiste inconnu' || t.isLoose || t.coverPath == null || t.year == null;
+      t.artist == 'Artiste inconnu' || t.isLoose || t.coverPath == null || t.year == null || t.genre == null;
 
   /// Remplissage automatique : cherche en ligne et complète uniquement
   /// les champs vides, quand la correspondance est sûre.

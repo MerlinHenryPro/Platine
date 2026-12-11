@@ -12,7 +12,7 @@ class MetadataCandidate {
   final String? albumArtist;
   final int? year;
   final int? trackNumber;
-  final String? genre;
+  String? genre; // complété depuis iTunes si MusicBrainz n'en a pas
   final int? durationMs;
   final String? coverThumbUrl;
   final List<String> coverUrls; // du meilleur au secours
@@ -92,6 +92,7 @@ class MetadataService {
       _itunes(q, a).catchError((_) => <MetadataCandidate>[]),
     ]);
     final all = [...results[0], ...results[1]];
+    _fillGenresFromItunes(results[0], results[1]);
     for (final c in all) {
       c.score = _score(c, q, a, album, durationMs);
     }
@@ -152,6 +153,28 @@ class MetadataService {
       ));
     }
     return out;
+  }
+
+  /// MusicBrainz n'a souvent pas de genre : on prend celui du même morceau sur iTunes,
+  /// sinon celui du même artiste sur iTunes.
+  static void _fillGenresFromItunes(List<MetadataCandidate> mb, List<MetadataCandidate> itunes) {
+    final withGenre = itunes.where((c) => c.genre != null && c.genre!.isNotEmpty).toList();
+    if (withGenre.isEmpty) return;
+    for (final c in mb) {
+      if (c.genre != null && c.genre!.isNotEmpty) continue;
+      MetadataCandidate? best;
+      var bestScore = 0.0;
+      for (final i in withGenre) {
+        final artist = _similarity(c.artist, i.artist);
+        if (artist < 0.6) continue;
+        final score = artist + _similarity(c.title, i.title);
+        if (score > bestScore) {
+          best = i;
+          bestScore = score;
+        }
+      }
+      if (best != null) c.genre = best.genre;
+    }
   }
 
   static int _releaseRank(Map<String, dynamic> rel) {
