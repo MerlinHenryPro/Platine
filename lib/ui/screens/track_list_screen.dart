@@ -7,6 +7,7 @@ import '../../services/library_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/sort_bar.dart';
 import '../widgets/track_tile.dart';
 import 'track_actions.dart';
 
@@ -25,7 +26,8 @@ class TrackListScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.read<PlatineTheme>();
-    final tracks = select(context.watch<LibraryService>());
+    final lib = context.watch<LibraryService>();
+    final tracks = sortTracks(lib, 'groupTracks', select(lib), def: 'album');
     final audio = context.read<PlatineAudioHandler>();
     return Scaffold(
       body: BrickWall(
@@ -71,11 +73,18 @@ class TrackListScreen extends StatelessWidget {
                 child: ListPanel(
                   child: ListView.builder(
                     padding: const EdgeInsets.only(bottom: 90),
-                    itemCount: tracks.length,
-                    itemBuilder: (context, i) => TrackTile(
-                      track: tracks[i],
-                      onTap: () => audio.playTracks(tracks, startIndex: i, label: title),
-                    ),
+                    itemCount: tracks.length + 1,
+                    itemBuilder: (context, i) => i == 0
+                        ? SortBar(
+                            tab: 'groupTracks',
+                            def: 'album',
+                            count: '${tracks.length} titre${tracks.length > 1 ? 's' : ''}',
+                            options: trackSortLabels,
+                          )
+                        : TrackTile(
+                            track: tracks[i - 1],
+                            onTap: () => audio.playTracks(tracks, startIndex: i - 1, label: title),
+                          ),
                   ),
                 ),
               ),

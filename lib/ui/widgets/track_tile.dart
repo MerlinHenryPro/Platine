@@ -37,54 +37,56 @@ class TrackTile extends StatelessWidget {
       builder: (context, snap) {
         final playing = audio.currentTrack?.id == track.id;
         final sub = [track.artist, if (showAlbum && !track.isLoose) track.album!].join(' · ');
-        return InkWell(
-          onTap: onTap,
-          onLongPress: () => showTrackActions(context, track, from: actionsContext),
-          onSecondaryTap: () => showTrackActions(context, track, from: actionsContext),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 7, 2, 7),
-            child: Row(
-              children: [
-                leading ??
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: CoverArt(path: track.coverPath, title: track.title, theme: theme, size: 46),
-                    ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.body(
-                          17,
-                          color: playing ? theme.neon : theme.paper,
-                          weight: playing ? FontWeight.w700 : FontWeight.w500,
+        return RowBackdrop(
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: () => showTrackActions(context, track, from: actionsContext),
+            onSecondaryTap: () => showTrackActions(context, track, from: actionsContext), // clic droit (PC)
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 7, 2, 7),
+              child: Row(
+                children: [
+                  leading ??
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: CoverArt(path: track.coverPath, title: track.title, theme: theme, size: 46),
+                      ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.body(
+                            17,
+                            color: playing ? theme.neon : theme.paper,
+                            weight: playing ? FontWeight.w700 : FontWeight.w500,
+                          ),
                         ),
-                      ),
-                      Text(
-                        sub,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
-                      ),
-                    ],
-                  ),
-                ),
-                if (track.durationMs > 0)
-                  Text(
-                    formatDuration(track.duration),
-                    style: theme.body(13, color: theme.paper.withValues(alpha: 0.5)),
-                  ),
-                trailing ??
-                    IconButton(
-                      icon: Icon(Icons.more_vert_rounded, color: theme.paper.withValues(alpha: 0.7)),
-                      onPressed: () => showTrackActions(context, track, from: actionsContext),
+                        Text(
+                          sub,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                        ),
+                      ],
                     ),
-              ],
+                  ),
+                  if (track.durationMs > 0)
+                    Text(
+                      formatDuration(track.duration),
+                      style: theme.body(13, color: theme.paper.withValues(alpha: 0.5)),
+                    ),
+                  trailing ??
+                      IconButton(
+                        icon: Icon(Icons.more_vert_rounded, color: theme.paper.withValues(alpha: 0.7)),
+                        onPressed: () => showTrackActions(context, track, from: actionsContext),
+                      ),
+                ],
+              ),
             ),
           ),
         );
@@ -140,20 +142,28 @@ class PlaylistCover extends StatelessWidget {
   }
 }
 
-/// Fond sombre et chaud posé sur le mur, pour que les listes restent lisibles.
+/// Conteneur des listes, posé directement sur le mur (sans fond).
 class ListPanel extends StatelessWidget {
   final Widget child;
   const ListPanel({super.key, required this.child});
 
   @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.fromLTRB(8, 0, 8, 0),
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: child);
+}
+
+/// Voile chaud et translucide derrière une ligne de liste : il défile avec la
+/// liste, donc chaque titre reste lisible sur les briques, sans fond noir.
+class RowBackdrop extends StatelessWidget {
+  final Widget child;
+  const RowBackdrop({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: const Color(0xFF1E1714).withValues(alpha: 0.93),
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-      boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 14, offset: Offset(0, 4))],
+      gradient: LinearGradient(
+        colors: [const Color(0xFF1E1714).withValues(alpha: 0.58), const Color(0xFF1E1714).withValues(alpha: 0.32)],
+      ),
     ),
-    clipBehavior: Clip.antiAlias,
-    child: child,
+    child: Material(type: MaterialType.transparency, child: child),
   );
 }
