@@ -16,6 +16,7 @@ import '../widgets/sticker.dart';
 import '../widgets/wood_shelf.dart';
 import 'player_screen.dart';
 import 'settings_screen.dart';
+import 'sync_screen.dart';
 import 'youtube_screen.dart';
 import 'sleeve_screen.dart';
 
@@ -105,6 +106,11 @@ class _Header extends StatelessWidget {
             children: [
               Text('Ma collection', style: theme.display(30)),
               const Spacer(),
+              IconButton(
+                tooltip: 'Synchro PC/mobile',
+                icon: Icon(Icons.sync_alt_rounded, color: theme.paper),
+                onPressed: () => Navigator.of(context).push(SyncScreen.route()),
+              ),
               IconButton(
                 tooltip: 'Réglages',
                 icon: Icon(Icons.tune_rounded, color: theme.paper),

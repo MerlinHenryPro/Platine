@@ -156,6 +156,30 @@ class LibraryService extends ChangeNotifier {
 
   bool contains(String id) => _tracks.containsKey(id);
 
+  Track? trackById(String id) => _tracks[id];
+
+  bool containsPath(String path) => _tracks.values.any((t) => t.path == path);
+
+  /// Morceau reçu d'un autre appareil : on lit ses tags puis on garde
+  /// les infos de l'appareil d'origine (titre, artiste, album… éventuellement corrigés).
+  Future<void> importReceived(String path, Map<String, dynamic> meta, {String? coverPath}) async {
+    final id = sha1.convert(utf8.encode(path)).toString().substring(0, 16);
+    final t = await _readTrack(id, path);
+    String? str(String k) {
+      final v = meta[k];
+      return v is String && v.trim().isNotEmpty ? v.trim() : null;
+    }
+
+    t.title = str('title') ?? t.title;
+    t.artist = str('artist') ?? t.artist;
+    t.album = str('album') ?? t.album;
+    t.albumArtist = str('albumArtist') ?? t.albumArtist;
+    t.trackNumber = meta['trackNumber'] as int? ?? t.trackNumber;
+    if (t.durationMs == 0) t.durationMs = meta['durationMs'] as int? ?? 0;
+    t.coverPath ??= coverPath;
+    await addTrack(t);
+  }
+
   Future<void> removeTrack(Track t) async {
     _tracks.remove(t.id);
     for (final p in _playlists) {
