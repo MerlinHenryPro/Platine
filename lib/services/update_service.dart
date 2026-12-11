@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:open_filex/open_filex.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Numéro de compilation et dépôt, injectés par GitHub Actions
@@ -24,6 +24,8 @@ class UpdateInfo {
 /// Dépôt public : rien à configurer. Dépôt privé : coller un jeton GitHub
 /// (fine-grained, accès « Contents: Read-only » au seul dépôt) dans les Réglages.
 class UpdateService {
+  static const _installer = MethodChannel('platine/installer');
+
   Future<File> _tokenFile() async {
     final dir = await getApplicationSupportDirectory();
     return File('${dir.path}${Platform.pathSeparator}github_token');
@@ -131,13 +133,15 @@ class UpdateService {
       final file = File('${dir.path}${Platform.pathSeparator}${info.assetName}');
       await file.writeAsBytes(bytes, flush: true);
       if (Platform.isAndroid) {
-        final r = await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
-        if (r.type != ResultType.done) throw Exception(r.message);
+        // Installeur natif (MainActivity.kt, canal platine/installer).
+        try {
+          await _installer.invokeMethod<bool>('installApk', {'path': file.path});
+        } on PlatformException catch (e) {
+          throw Exception(e.message ?? e.code);
+        }
       } else if (Platform.isWindows) {
         // Ouvre l'Explorateur sur le zip : il suffit de l'extraire à la place de l'ancienne version.
         await Process.run('explorer', ['/select,', file.path]);
-      } else {
-        await OpenFilex.open(file.path);
       }
     } finally {
       client.close();
