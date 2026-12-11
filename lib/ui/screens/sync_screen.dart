@@ -82,6 +82,34 @@ class SyncScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              if (sync.backgroundSupported) ...[
+                const SizedBox(height: 10),
+                Container(
+                  decoration: BoxDecoration(color: _card, borderRadius: BorderRadius.circular(16)),
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        value: sync.background,
+                        onChanged: sync.setBackground,
+                        activeThumbColor: theme.neon,
+                        title: Text('Synchro en arrière-plan', style: theme.body(16)),
+                        subtitle: Text(
+                          'Reste joignable quand l\'appli est réduite ou l\'écran éteint (une notification discrète l\'indique).',
+                          style: theme.body(13, color: muted),
+                        ),
+                      ),
+                      if (sync.background)
+                        ListTile(
+                          leading: Icon(Icons.battery_saver_outlined, color: muted),
+                          title: Text('Ne pas mettre Platine en veille', style: theme.body(14)),
+                          subtitle: Text('Conseillé si la synchro décroche écran éteint.',
+                              style: theme.body(12, color: muted)),
+                          onTap: sync.openBatterySettings,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 18),
               Text('Appareils', style: theme.display(22)),
               const SizedBox(height: 4),
@@ -260,6 +288,9 @@ class PeerScreen extends StatefulWidget {
 class _PeerScreenState extends State<PeerScreen> with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(length: 2, vsync: this)..addListener(() => setState(() {}));
   List<RemoteTrack>? _remote;
+  List<RemotePlaylist> _remotePlaylists = [];
+  final Set<String> _selRemotePl = {};
+  final Set<String> _selLocalPl = {};
   String? _error;
   final Set<String> _selRemote = {};
   final Set<String> _selLocal = {};
@@ -281,9 +312,14 @@ class _PeerScreenState extends State<PeerScreen> with SingleTickerProviderStateM
   Future<void> _loadRemote() async {
     setState(() => _error = null);
     try {
-      final list = await context.read<SyncService>().remoteLibrary(peer);
+      final (list, playlists) = await context.read<SyncService>().remoteLibrary(peer);
       list.sort(_byAlbum);
-      if (mounted) setState(() => _remote = list);
+      if (mounted) {
+        setState(() {
+          _remote = list;
+          _remotePlaylists = playlists;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = '$e'.replaceFirst('Exception: ', ''));
     }
@@ -415,6 +451,17 @@ class _PeerScreenState extends State<PeerScreen> with SingleTickerProviderStateM
       ],
       selected: _selRemote,
       onToggle: (ids, on) => setState(() => on ? _selRemote.addAll(ids) : _selRemote.removeAll(ids)),
+      playlists: [for (final pl in _remotePlaylists) _PlaylistItem(pl.id, pl.name, pl.emoji, pl.trackIds)],
+      selectedPlaylists: _selRemotePl,
+      onTogglePlaylist: (pl, on) => setState(() {
+        if (on) {
+          _selRemotePl.add(pl.id);
+          _selRemote.addAll(pl.trackIds);
+        } else {
+          _selRemotePl.remove(pl.id);
+          _selRemote.removeAll(pl.trackIds);
+        }
+      }),
       // Appui simple : écouter ici en streaming à partir de ce morceau.
       onPlay: (i) async {
         await context.read<SyncService>().streamHere(peer, remote, startIndex: i);
@@ -430,6 +477,20 @@ class _PeerScreenState extends State<PeerScreen> with SingleTickerProviderStateM
       items: [for (final t in local) _Item(t.id, t.title, t.artist, t.album)],
       selected: _selLocal,
       onToggle: (ids, on) => setState(() => on ? _selLocal.addAll(ids) : _selLocal.removeAll(ids)),
+      playlists: [
+        for (final pl in context.read<LibraryService>().playlists)
+          _PlaylistItem(pl.id, pl.name, pl.emoji, pl.trackIds)
+      ],
+      selectedPlaylists: _selLocalPl,
+      onTogglePlaylist: (pl, on) => setState(() {
+        if (on) {
+          _selLocalPl.add(pl.id);
+          _selLocal.addAll(pl.trackIds);
+        } else {
+          _selLocalPl.remove(pl.id);
+          _selLocal.removeAll(pl.trackIds);
+        }
+      }),
       onPlay: null,
     );
   }
@@ -447,8 +508,12 @@ class _PeerScreenState extends State<PeerScreen> with SingleTickerProviderStateM
           onPressed: busy || selCount == 0
               ? null
               : () => _run(() async {
-                    final n = await sync.download(peer, chosen);
-                    setState(_selRemote.clear);
+                    final n = await sync.download(peer, chosen,
+                        playlists: _remotePlaylists.where((pl) => _selRemotePl.contains(pl.id)).toList());
+                    setState(() {
+                      _selRemote.clear();
+                      _selRemotePl.clear();
+                    });
                     return '$n morceau${n > 1 ? 'x' : ''} ajouté${n > 1 ? 's' : ''} à ta collection.';
                   }),
         ),
@@ -473,8 +538,16 @@ class _PeerScreenState extends State<PeerScreen> with SingleTickerProviderStateM
           onPressed: busy || selCount == 0
               ? null
               : () => _run(() async {
-                    final n = await sync.upload(peer, chosen);
-                    setState(_selLocal.clear);
+                    final n = await sync.upload(peer, chosen,
+                        playlists: context
+                            .read<LibraryService>()
+                            .playlists
+                            .where((pl) => _selLocalPl.contains(pl.id))
+                            .toList());
+                    setState(() {
+                      _selLocal.clear();
+                      _selLocalPl.clear();
+                    });
                     return '$n morceau${n > 1 ? 'x' : ''} envoyé${n > 1 ? 's' : ''} à ${peer.name}.';
                   }),
         ),
@@ -516,12 +589,23 @@ class _Item {
 }
 
 /// Liste regroupée par album, avec cases à cocher (par morceau et par album).
+class _PlaylistItem {
+  final String id;
+  final String name;
+  final String? emoji;
+  final List<String> trackIds;
+  const _PlaylistItem(this.id, this.name, this.emoji, this.trackIds);
+}
+
 class _TrackList extends StatelessWidget {
   final PlatineTheme theme;
   final List<_Item> items;
   final Set<String> selected;
   final void Function(Iterable<String> ids, bool on) onToggle;
   final Future<void> Function(int index)? onPlay;
+  final List<_PlaylistItem> playlists;
+  final Set<String> selectedPlaylists;
+  final void Function(_PlaylistItem pl, bool on) onTogglePlaylist;
 
   const _TrackList({
     required this.theme,
@@ -529,6 +613,9 @@ class _TrackList extends StatelessWidget {
     required this.selected,
     required this.onToggle,
     required this.onPlay,
+    required this.playlists,
+    required this.selectedPlaylists,
+    required this.onTogglePlaylist,
   });
 
   @override
@@ -543,6 +630,26 @@ class _TrackList extends StatelessWidget {
       controlAffinity: ListTileControlAffinity.leading,
       activeColor: theme.neon,
     ));
+    if (playlists.isNotEmpty) {
+      rows.add(Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+        child: Text('Playlists', style: theme.display(18)),
+      ));
+      final known = items.map((t) => t.id).toSet();
+      for (final pl in playlists) {
+        final n = pl.trackIds.where(known.contains).length;
+        rows.add(CheckboxListTile(
+          value: selectedPlaylists.contains(pl.id),
+          onChanged: (v) => onTogglePlaylist(pl, v ?? false),
+          title: Text('${pl.emoji != null ? '${pl.emoji} ' : ''}${pl.name}', style: theme.body(15)),
+          subtitle: Text('$n morceau${n > 1 ? 'x' : ''} · recréée sur l\'autre appareil',
+              style: theme.body(12, color: muted)),
+          controlAffinity: ListTileControlAffinity.leading,
+          activeColor: theme.neon,
+          dense: true,
+        ));
+      }
+    }
     String? group;
     for (var i = 0; i < items.length; i++) {
       final t = items[i];
@@ -604,6 +711,8 @@ class _SyncNoticesState extends State<SyncNotices> {
   void initState() {
     super.initState();
     _sync.incoming.addListener(_show);
+    // Android : lance le service qui garde la synchro active appli réduite.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _sync.startBackground());
   }
 
   @override
