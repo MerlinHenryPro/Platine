@@ -156,13 +156,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    Row(
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
                       children: [
                         FilledButton(
                           onPressed: _busy ? null : _check,
                           child: const Text('Rechercher une mise à jour'),
                         ),
-                        const SizedBox(width: 10),
                         if (_update != null)
                           FilledButton.tonal(
                             onPressed: _busy ? null : _install,

@@ -82,21 +82,89 @@ void _android() {
     }
   }
 
-  // MainActivity doit étendre AudioServiceActivity.
+  // MainActivity : étend AudioServiceActivity (lecture en arrière-plan) et expose
+  // le canal « platine/installer » qui ouvre l'installeur Android pour la mise à jour.
   final kt = Directory('android/app/src/main/kotlin')
       .listSync(recursive: true)
       .whereType<File>()
       .where((f) => f.path.endsWith('MainActivity.kt'))
       .firstOrNull;
   if (kt != null) {
-    var src = kt.readAsStringSync();
-    if (!src.contains('AudioServiceActivity')) {
-      src = src
-          .replaceAll('import io.flutter.embedding.android.FlutterActivity',
-              'import com.ryanheise.audioservice.AudioServiceActivity')
-          .replaceAll(': FlutterActivity()', ': AudioServiceActivity()');
-      kt.writeAsStringSync(src);
-      stdout.writeln('MainActivity.kt modifié.');
+    final pkg = RegExp(r'^package\s+([\w.]+)', multiLine: true).firstMatch(kt.readAsStringSync())!.group(1)!;
+    kt.writeAsStringSync('''package $pkg
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+
+class MainActivity : AudioServiceActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "platine/installer")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "installApk") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        !packageManager.canRequestPackageInstalls()) {
+                        // Autorisation « sources inconnues » à donner une fois pour Platine.
+                        startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:\$packageName")))
+                        result.error("PERMISSION",
+                            "Autorise Platine à installer des applis, puis relance l'installation.", null)
+                        return@setMethodCallHandler
+                    }
+                    val file = File(call.argument<String>("path")!!)
+                    val uri = FileProvider.getUriForFile(this, "\$packageName.platine.fileprovider", file)
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(intent)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("INSTALL", e.message, null)
+                }
+            }
+    }
+}
+''');
+    stdout.writeln('MainActivity.kt écrit.');
+  }
+
+  // FileProvider pour partager l'APK téléchargé avec l'installeur.
+  final xmlDir = Directory('android/app/src/main/res/xml')..createSync(recursive: true);
+  File('${xmlDir.path}/platine_paths.xml').writeAsStringSync(
+      '<?xml version="1.0" encoding="utf-8"?>\n<paths>\n    <cache-path name="cache" path="." />\n</paths>\n');
+  var mf = manifest.readAsStringSync();
+  if (!mf.contains('platine.fileprovider')) {
+    mf = mf.replaceFirst('</application>', '''        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="\${applicationId}.platine.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/platine_paths" />
+        </provider>
+    </application>''');
+    manifest.writeAsStringSync(mf);
+    stdout.writeln('AndroidManifest.xml : FileProvider ajouté.');
+  }
+
+  // androidx.core pour FileProvider.
+  if (gradle.existsSync()) {
+    final g = gradle.readAsStringSync();
+    if (!g.contains('androidx.core:core')) {
+      gradle.writeAsStringSync('$g\ndependencies {\n    implementation("androidx.core:core-ktx:1.13.1")\n}\n');
     }
   }
 }
