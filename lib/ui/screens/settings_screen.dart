@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -35,6 +36,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _update = context.read<UpdateService>().available.value;
     if (_update != null) _status = 'Version ${_update!.build} disponible.';
+    // Windows : si la dernière mise à jour a échoué, on le dit ici.
+    context.read<UpdateService>().lastWindowsUpdateError().then((err) {
+      if (mounted && err != null) setState(() => _status = err);
+    });
     CrashLog.read().then((c) {
       if (mounted) setState(() => _crash = c);
     });
@@ -80,7 +85,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
     try {
       await context.read<UpdateService>().downloadAndInstall(u, onProgress: (p) {
-        if (mounted) setState(() => _progress = p);
+        if (!mounted) return;
+        setState(() {
+          _progress = p;
+          // Windows : une fois téléchargée, Platine se ferme et se relance tout seul.
+          if (p >= 1 && Platform.isWindows) _status = 'Installation… Platine va redémarrer.';
+        });
       });
       setState(() => _status = 'Installation lancée.');
     } catch (e) {

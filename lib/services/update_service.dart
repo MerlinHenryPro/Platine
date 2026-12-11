@@ -130,14 +130,19 @@ class UpdateService {
     return bytes;
   }
 
-  /// Télécharge la mise à jour puis ouvre l'installeur (Android) ou le zip (Windows).
+  /// Télécharge la mise à jour puis l'installe.
+  /// - Android : ouvre l'installeur système.
+  /// - Windows : remplace l'appli par la nouvelle version et la relance
+  ///   (l'appli se ferme d'elle-même, voir [_installWindows]).
   Future<void> downloadAndInstall(UpdateInfo info, {void Function(double)? onProgress}) async {
     final client = HttpClient();
     try {
       final bytes = await _downloadAsset(client, info.assetId, onProgress: onProgress, total: info.size);
-      final dir = Platform.isWindows
-          ? Directory('${Platform.environment['USERPROFILE']}\\Downloads')
-          : await getTemporaryDirectory();
+      if (Platform.isWindows) {
+        await _installWindows(bytes);
+        return;
+      }
+      final dir = await getTemporaryDirectory();
       final file = File('${dir.path}${Platform.pathSeparator}${info.assetName}');
       await file.writeAsBytes(bytes, flush: true);
       if (Platform.isAndroid) {
@@ -147,12 +152,91 @@ class UpdateService {
         } on PlatformException catch (e) {
           throw Exception(e.message ?? e.code);
         }
-      } else if (Platform.isWindows) {
-        // Ouvre l'Explorateur sur le zip : il suffit de l'extraire à la place de l'ancienne version.
-        await Process.run('explorer', ['/select,', file.path]);
       }
     } finally {
       client.close();
     }
   }
+
+  /// Windows : un programme ne peut pas écraser ses propres fichiers pendant
+  /// qu'il tourne. On écrit donc un petit script PowerShell qui attend la
+  /// fermeture de Platine, extrait le zip par-dessus le dossier de l'appli
+  /// (les réglages et la bibliothèque sont ailleurs, dans AppData), puis relance
+  /// Platine. L'appli se ferme ensuite toute seule.
+  Future<void> _installWindows(List<int> zipBytes) async {
+    final appDir = File(Platform.resolvedExecutable).parent;
+    // Dossier de l'appli en lecture seule (ex. Program Files) : impossible de
+    // la remplacer sans droits administrateur.
+    try {
+      final probe = File('${appDir.path}\\.platine-update-test');
+      await probe.writeAsString('ok', flush: true);
+      await probe.delete();
+    } on FileSystemException {
+      throw Exception("Le dossier de Platine (${appDir.path}) n'est pas modifiable. "
+          'Déplace le dossier de Platine dans tes Documents, par exemple, puis réessaie.');
+    }
+
+    final work = Directory('${(await getTemporaryDirectory()).path}\\platine-update');
+    if (await work.exists()) await work.delete(recursive: true);
+    await work.create(recursive: true);
+    final zip = File('${work.path}\\platine-windows.zip');
+    await zip.writeAsBytes(zipBytes, flush: true);
+    final script = File('${work.path}\\update.ps1');
+    // BOM UTF-8 : sinon Windows PowerShell 5 lit mal les accents.
+    await script.writeAsBytes([0xEF, 0xBB, 0xBF, ...utf8.encode(_windowsScript)], flush: true);
+
+    await Process.start(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-WindowStyle', 'Hidden',
+        '-File', script.path,
+        '-AppPid', '$pid',
+        '-Zip', zip.path,
+        '-Stage', '${work.path}\\new',
+        '-Target', appDir.path,
+        '-Exe', Platform.resolvedExecutable,
+        '-Log', '${work.path}\\update.log',
+      ],
+      mode: ProcessStartMode.detached,
+    );
+    // Laisse le temps à l'écran d'afficher « Redémarrage… », puis on ferme.
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    exit(0);
+  }
+
+  /// Erreur de la dernière mise à jour Windows, s'il y en a eu une (sinon null).
+  Future<String?> lastWindowsUpdateError() async {
+    if (!Platform.isWindows) return null;
+    final log = File('${(await getTemporaryDirectory()).path}\\platine-update\\update.log');
+    if (!await log.exists()) return null;
+    final text = (await log.readAsString()).replaceFirst('\uFEFF', '').trim();
+    await log.delete();
+    return text.startsWith('ok') ? null : text;
+  }
 }
+
+/// Script de mise à jour Windows (voir [UpdateService._installWindows]).
+const _windowsScript = r'''
+param([int]$AppPid, [string]$Zip, [string]$Stage, [string]$Target, [string]$Exe, [string]$Log)
+$ErrorActionPreference = 'Stop'
+try {
+  # 1. Attendre que Platine soit fermé (ses fichiers sont verrouillés tant qu'il tourne).
+  Wait-Process -Id $AppPid -Timeout 60 -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 700
+  # 2. Extraire la nouvelle version à côté.
+  if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
+  Expand-Archive -LiteralPath $Zip -DestinationPath $Stage -Force
+  # 3. La copier par-dessus l'ancienne (réessaie si un fichier est encore verrouillé).
+  & robocopy.exe $Stage $Target /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "robocopy a échoué (code $LASTEXITCODE)" }
+  'ok' | Out-File -LiteralPath $Log -Encoding utf8
+  Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
+} catch {
+  "Mise à jour impossible : $($_.Exception.Message)" | Out-File -LiteralPath $Log -Encoding utf8
+}
+# 4. Relancer Platine (nouvelle version, ou l'ancienne si la copie a échoué).
+Start-Process -FilePath $Exe -WorkingDirectory $Target
+''';
