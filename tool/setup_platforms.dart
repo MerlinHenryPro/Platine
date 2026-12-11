@@ -11,6 +11,7 @@ import 'dart:io';
 void main() {
   _android();
   _ios();
+  _windows();
   stdout.writeln('Configuration native appliquée.');
 }
 
@@ -354,6 +355,19 @@ android {
 ''');
     }
   }
+}
+
+/// Windows : audio_service_win compile avec /await (coroutines « experimental ») que
+/// les derniers Visual Studio refusent sans cette définition.
+void _windows() {
+  final cmake = File('windows/CMakeLists.txt');
+  if (!cmake.existsSync()) return;
+  var s = cmake.readAsStringSync();
+  if (s.contains('_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS')) return;
+  s = s.replaceFirstMapped(RegExp(r'project\([^)]*\)'),
+      (m) => '${m[0]}\nadd_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)');
+  cmake.writeAsStringSync(s);
+  stdout.writeln('windows/CMakeLists.txt : coroutines expérimentales autorisées.');
 }
 
 void _ios() {
