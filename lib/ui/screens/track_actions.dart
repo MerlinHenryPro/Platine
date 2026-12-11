@@ -123,6 +123,13 @@ Future<void> showTrackActions(BuildContext context, Track t, {TrackContext? from
                 subtitle: const Text('Le fichier n\'est pas supprimé'),
                 onTap: () => go(() => lib.removeTrack(t)),
               ),
+              if (!t.path.startsWith('http'))
+                ListTile(
+                  leading: const Icon(Icons.delete_forever_rounded, color: Colors.redAccent),
+                  title: const Text('Supprimer le fichier…', style: TextStyle(color: Colors.redAccent)),
+                  subtitle: const Text('Efface définitivement ce fichier de l\'appareil'),
+                  onTap: () => go(() => confirmDeleteFile(context, t)),
+                ),
             ],
           ),
         ),
@@ -379,7 +386,12 @@ Future<void> askNewPlaylist(BuildContext context) async {
 }
 
 /// Actions sur une liste entière (album, artiste, dossier…).
-Future<void> showListActions(BuildContext context, List<Track> tracks, {required String label}) async {
+Future<void> showListActions(
+  BuildContext context,
+  List<Track> tracks, {
+  required String label,
+  VoidCallback? onAddTracks,
+}) async {
   final audio = context.read<PlatineAudioHandler>();
   await showModalBottomSheet<void>(
     context: context,
@@ -388,6 +400,15 @@ Future<void> showListActions(BuildContext context, List<Track> tracks, {required
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (onAddTracks != null)
+            ListTile(
+              leading: const Icon(Icons.add_rounded),
+              title: const Text('Ajouter des titres à cette playlist'),
+              onTap: () {
+                Navigator.pop(c);
+                onAddTracks();
+              },
+            ),
           ListTile(
             leading: const Icon(Icons.shuffle_rounded),
             title: const Text('Lecture aléatoire'),
@@ -406,7 +427,7 @@ Future<void> showListActions(BuildContext context, List<Track> tracks, {required
           ),
           ListTile(
             leading: const Icon(Icons.playlist_add_rounded),
-            title: const Text('Ajouter à une playlist'),
+            title: Text(onAddTracks != null ? 'Copier dans une autre playlist' : 'Ajouter à une playlist'),
             onTap: () {
               Navigator.pop(c);
               addToPlaylistFlow(context, tracks);
@@ -421,3 +442,41 @@ Future<void> showListActions(BuildContext context, List<Track> tracks, {required
 /// Pratique pour les écrans : sleeve de playlist → objet Playlist.
 Playlist? playlistOfSleeve(LibraryService lib, Sleeve s) =>
     s.kind == SleeveKind.playlist ? lib.playlistById(s.id.substring('playlist:'.length)) : null;
+
+/// Suppression définitive d'un fichier : on demande la permission pour ce fichier précis.
+Future<void> confirmDeleteFile(BuildContext context, Track t) async {
+  final lib = context.read<LibraryService>();
+  final name = t.path.split(RegExp(r'[/\\]')).last;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      backgroundColor: const Color(0xFF2A201B),
+      title: const Text('Supprimer définitivement ?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('« ${t.title} » — ${t.artist}'),
+          const SizedBox(height: 10),
+          const Text('Ce fichier sera effacé de l\'appareil :'),
+          const SizedBox(height: 4),
+          SelectableText(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text(t.folder, style: const TextStyle(fontSize: 12, color: Colors.white60)),
+          const SizedBox(height: 10),
+          const Text('Cette action ne peut pas être annulée.'),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('Supprimer ce fichier'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  final err = await lib.deleteTrackFile(t);
+  if (context.mounted) _toast(context, err ?? '« $name » supprimé');
+}

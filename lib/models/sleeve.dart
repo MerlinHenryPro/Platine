@@ -9,6 +9,7 @@ class Sleeve {
   String title;
   String subtitle;
   final List<Track> tracks;
+
   /// Emoji d'une playlist (sert de pochette quand il n'y a pas d'image).
   final String? emoji;
 
@@ -43,17 +44,22 @@ class Playlist {
   final List<String> trackIds;
 
   Playlist({required this.id, required this.name, this.emoji, int? createdAt, List<String>? trackIds})
-      : trackIds = trackIds ?? [],
-        createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch;
+    : trackIds = trackIds ?? [],
+      createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch;
 
-  Map<String, dynamic> toJson() =>
-      {'id': id, 'name': name, 'emoji': emoji, 'createdAt': createdAt, 'trackIds': trackIds};
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'emoji': emoji,
+    'createdAt': createdAt,
+    'trackIds': trackIds,
+  };
 
   factory Playlist.fromJson(Map<String, dynamic> j) => Playlist(
-        id: j['id'] as String,
-        name: j['name'] as String,
-        emoji: j['emoji'] as String?,
-        createdAt: j['createdAt'] as int? ?? (int.tryParse(j['id'] as String? ?? '') ?? 0) ~/ 1000,
-        trackIds: (j['trackIds'] as List).cast<String>(),
-      );
+    id: j['id'] as String,
+    name: j['name'] as String,
+    emoji: j['emoji'] as String?,
+    createdAt: j['createdAt'] as int? ?? (int.tryParse(j['id'] as String? ?? '') ?? 0) ~/ 1000,
+    trackIds: (j['trackIds'] as List).cast<String>(),
+  );
 }
