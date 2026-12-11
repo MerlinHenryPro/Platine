@@ -7,7 +7,11 @@ import 'cover_art.dart';
 
 /// Disque vinyle : sillons peints, reflet, et étiquette centrale = pochette.
 /// [angle] en radians, piloté par la position de lecture.
-class VinylDisc extends StatelessWidget {
+///
+/// Le disque (sillons + pochette) est construit une seule fois et mis en cache
+/// dans un [RepaintBoundary] : à chaque image, seule la rotation change,
+/// la carte graphique fait tourner l'image déjà prête.
+class VinylDisc extends StatefulWidget {
   final double size;
   final double angle;
   final String? coverPath;
@@ -23,30 +27,55 @@ class VinylDisc extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  State<VinylDisc> createState() => _VinylDiscState();
+}
+
+class _VinylDiscState extends State<VinylDisc> {
+  Widget? _face;
+
+  @override
+  void didUpdateWidget(VinylDisc old) {
+    super.didUpdateWidget(old);
+    if (old.size != widget.size ||
+        old.coverPath != widget.coverPath ||
+        old.title != widget.title ||
+        old.theme != widget.theme) {
+      _face = null;
+    }
+  }
+
+  Widget _buildFace() {
+    final size = widget.size;
     final label = size * 0.36;
+    return RepaintBoundary(
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CustomPaint(size: Size.square(size), painter: _GroovePainter(widget.theme), isComplex: true),
+          ClipOval(
+            child: CoverArt(path: widget.coverPath, title: widget.title, theme: widget.theme, size: label),
+          ),
+          // Trou central
+          Container(
+            width: size * 0.025 + 3,
+            height: size * 0.025 + 3,
+            decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFFCFCFD4)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = widget.size;
     return SizedBox(
       width: size,
       height: size,
       child: Stack(
         alignment: Alignment.center,
         children: [
-          Transform.rotate(
-            angle: angle,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                CustomPaint(size: Size.square(size), painter: _GroovePainter(theme)),
-                ClipOval(child: CoverArt(path: coverPath, title: title, theme: theme, size: label)),
-                // Trou central
-                Container(
-                  width: size * 0.025 + 3,
-                  height: size * 0.025 + 3,
-                  decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFFCFCFD4)),
-                ),
-              ],
-            ),
-          ),
+          Transform.rotate(angle: widget.angle, child: _face ??= _buildFace()),
           // Reflet fixe (ne tourne pas, comme une lumière dans la pièce)
           IgnorePointer(
             child: Container(
@@ -93,17 +122,25 @@ class _GroovePainter extends CustomPainter {
     }
     // Pistes séparées (zones plus lisses)
     for (final f in [0.48, 0.63, 0.78]) {
-      canvas.drawCircle(c, r * f, Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..color = Colors.black);
+      canvas.drawCircle(
+        c,
+        r * f,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = Colors.black,
+      );
     }
     // Petite marque pour voir la rotation
     canvas.drawCircle(c + Offset(0, -r * 0.9), 1.6, Paint()..color = Colors.white24);
-    canvas.drawCircle(c, r, Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..color = Colors.black);
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = Colors.black,
+    );
   }
 
   @override

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
@@ -33,14 +34,16 @@ class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key});
 
   static Route<void> route() => PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 400),
-        pageBuilder: (_, _, _) => const PlayerScreen(),
-        transitionsBuilder: (_, a, _, child) => SlideTransition(
-          position: Tween(begin: const Offset(0, 1), end: Offset.zero)
-              .animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
-          child: child,
-        ),
-      );
+    transitionDuration: const Duration(milliseconds: 400),
+    pageBuilder: (_, _, _) => const PlayerScreen(),
+    transitionsBuilder: (_, a, _, child) => SlideTransition(
+      position: Tween(
+        begin: const Offset(0, 1),
+        end: Offset.zero,
+      ).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+      child: child,
+    ),
+  );
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -69,7 +72,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _scaffold(BuildContext context, PlatineTheme theme, bool wide, Widget deck, bool cassette) {
-
     return Scaffold(
       body: BrickWall(
         theme: theme,
@@ -116,13 +118,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: wide
                     ? Row(
                         children: [
-                          Expanded(flex: 5, child: Center(child: deck)),
-                          Expanded(flex: 4, child: Center(child: ClassicControls(theme: theme))),
+                          // La platine s'anime à chaque image : on l'isole pour ne pas
+                          // redessiner les boutons et le texte avec elle.
+                          Expanded(
+                            flex: 5,
+                            child: Center(child: RepaintBoundary(child: deck)),
+                          ),
+                          Expanded(
+                            flex: 4,
+                            child: Center(child: ClassicControls(theme: theme)),
+                          ),
                         ],
                       )
                     : Column(
                         children: [
-                          Expanded(child: Center(child: deck)),
+                          Expanded(
+                            child: Center(child: RepaintBoundary(child: deck)),
+                          ),
                           ClassicControls(theme: theme),
                           const SizedBox(height: 12),
                         ],
@@ -161,6 +173,15 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
     _scrub = Scrubber(_audio);
     _lastPos = _scrub.position;
     _ticker = createTicker(_onTick)..start();
+    // Le ticker se met en veille quand rien ne bouge ; lecture, pause,
+    // seek ou changement de morceau le réveillent.
+    _wakeSubs = [_audio.playbackState.listen((_) => _wake()), _audio.mediaItem.listen((_) => _wake())];
+  }
+
+  late final List<StreamSubscription<Object?>> _wakeSubs;
+
+  void _wake() {
+    if (mounted) _ticker.muted = false;
   }
 
   void _onTick(Duration elapsed) {
@@ -178,13 +199,32 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
       if (d.abs() < 1.0) _angle += d / visualSecondsPerTurn * 2 * pi;
     }
     _lastPos = pos;
-    setState(() {});
+    // Ne reconstruire que si quelque chose bouge vraiment : en pause,
+    // la platine ne consomme plus rien (avant, 60 reconstructions par seconde).
+    final dur = _scrub.duration;
+    final progress = dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0;
+    final state = (_angle, (progress * 2000).round(), _scrub.engaged, _audio.currentTrack);
+    if (state != _shown) {
+      _shown = state;
+      _idleFrames = 0;
+      setState(() {});
+    } else if (!_audio.player.playing && !_scrub.engaged && ++_idleFrames > 30) {
+      // À l'arrêt depuis une demi-seconde : plus aucune image calculée.
+      _ticker.muted = true;
+    }
   }
+
+  /// Dernier état affiché (angle, progression, bras levé, morceau).
+  Object? _shown;
+  int _idleFrames = 0;
 
   bool _fingerDown = false;
 
   @override
   void dispose() {
+    for (final sub in _wakeSubs) {
+      sub.cancel();
+    }
     _ticker.dispose();
     super.dispose();
   }
@@ -193,6 +233,7 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
 
   void _onPanStart(DragStartDetails d, Offset center) {
     _fingerDown = true;
+    _wake();
     _lastFingerAngle = _angleAt(d.localPosition, center);
     _scrub.start();
     _lastPos = _scrub.position;
@@ -208,6 +249,7 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
     _angle += delta;
     _scrub.move(delta / (2 * pi) * scratchSecondsPerTurn);
     _lastPos = _scrub.position;
+    setState(() {});
   }
 
   void _onPanEnd() {
@@ -224,85 +266,93 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
     final dur = _scrub.duration;
     final progress = dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0;
 
-    return LayoutBuilder(builder: (context, c) {
-      final deckW = min(c.maxWidth - 24, c.maxHeight / 0.86).clamp(200.0, 720.0);
-      final deckH = deckW * 0.86;
-      final disc = deckW * 0.74;
-      final discCenter = Offset(deckW * 0.43, deckH * 0.5);
-      final center = Offset(disc / 2, disc / 2);
+    return LayoutBuilder(
+      builder: (context, c) {
+        final deckW = min(c.maxWidth - 24, c.maxHeight / 0.86).clamp(200.0, 720.0);
+        final deckH = deckW * 0.86;
+        final disc = deckW * 0.74;
+        final discCenter = Offset(deckW * 0.43, deckH * 0.5);
+        final center = Offset(disc / 2, disc / 2);
 
-      return SizedBox(
-        width: deckW,
-        height: deckH,
-        child: Stack(
-          children: [
-            // Socle en noyer
-            Positioned.fill(
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [theme.woodLight, theme.wood, theme.woodDark],
+        return SizedBox(
+          width: deckW,
+          height: deckH,
+          child: Stack(
+            children: [
+              // Socle en noyer
+              // (RepaintBoundary : le socle et son ombre floue ne sont dessinés qu'une fois,
+              // pas à chaque image de la rotation.)
+              Positioned.fill(
+                child: RepaintBoundary(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [theme.woodLight, theme.wood, theme.woodDark],
+                      ),
+                      borderRadius: BorderRadius.circular(deckW * 0.03),
+                      boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 30, offset: Offset(0, 16))],
+                    ),
                   ),
-                  borderRadius: BorderRadius.circular(deckW * 0.03),
-                  boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 30, offset: Offset(0, 16))],
                 ),
               ),
-            ),
-            // Plateau
-            Positioned(
-              left: discCenter.dx - disc * 0.53,
-              top: discCenter.dy - disc * 0.53,
-              child: Container(
-                width: disc * 1.06,
-                height: disc * 1.06,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: const Color(0xFF0D0D10),
-                  border: Border.all(color: const Color(0xFF55565C), width: 2),
-                  boxShadow: const [BoxShadow(color: Colors.black, blurRadius: 12)],
+              // Plateau
+              Positioned(
+                left: discCenter.dx - disc * 0.53,
+                top: discCenter.dy - disc * 0.53,
+                child: RepaintBoundary(
+                  child: Container(
+                    width: disc * 1.06,
+                    height: disc * 1.06,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: const Color(0xFF0D0D10),
+                      border: Border.all(color: const Color(0xFF55565C), width: 2),
+                      boxShadow: const [BoxShadow(color: Colors.black, blurRadius: 12)],
+                    ),
+                  ),
                 ),
               ),
-            ),
-            // Disque : on le tourne à la main
-            Positioned(
-              left: discCenter.dx - disc / 2,
-              top: discCenter.dy - disc / 2,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {}, // un simple appui ne fait rien
-                onPanStart: track == null ? null : (d) => _onPanStart(d, center),
-                onPanUpdate: track == null ? null : (d) => _onPanUpdate(d, center),
-                onPanEnd: track == null ? null : (_) => _onPanEnd(),
-                onPanCancel: track == null ? null : _onPanEnd,
-                child: VinylDisc(
-                  size: disc,
-                  theme: theme,
-                  angle: _angle,
-                  title: track?.title ?? '',
-                  coverPath: track?.coverPath,
-                ),
-              ),
-            ),
-            // Bras de lecture
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _TonearmPainter(
+              // Disque : on le tourne à la main
+              Positioned(
+                left: discCenter.dx - disc / 2,
+                top: discCenter.dy - disc / 2,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {}, // un simple appui ne fait rien
+                  onPanStart: track == null ? null : (d) => _onPanStart(d, center),
+                  onPanUpdate: track == null ? null : (d) => _onPanUpdate(d, center),
+                  onPanEnd: track == null ? null : (_) => _onPanEnd(),
+                  onPanCancel: track == null ? null : _onPanEnd,
+                  child: VinylDisc(
+                    size: disc,
                     theme: theme,
-                    pivot: Offset(deckW * 0.88, deckH * 0.16),
-                    length: deckW * 0.62,
-                    angle: track == null ? 1.62 : _lerp(1.97, 2.29, progress),
-                    lifted: _scrub.engaged,
+                    angle: _angle,
+                    title: track?.title ?? '',
+                    coverPath: track?.coverPath,
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
-      );
-    });
+              // Bras de lecture
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _TonearmPainter(
+                      theme: theme,
+                      pivot: Offset(deckW * 0.88, deckH * 0.16),
+                      length: deckW * 0.62,
+                      angle: track == null ? 1.62 : _lerp(1.97, 2.29, progress),
+                      lifted: _scrub.engaged,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -315,7 +365,13 @@ class _TonearmPainter extends CustomPainter {
   final double length;
   final double angle;
   final bool lifted;
-  _TonearmPainter({required this.theme, required this.pivot, required this.length, required this.angle, required this.lifted});
+  _TonearmPainter({
+    required this.theme,
+    required this.pivot,
+    required this.length,
+    required this.angle,
+    required this.lifted,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -325,14 +381,33 @@ class _TonearmPainter extends CustomPainter {
     final counter = pivot - dir * (length * 0.12);
 
     // Ombre
-    canvas.drawLine(pivot + const Offset(6, 8), end + const Offset(6, 8) + lift * 2,
-        Paint()..color = Colors.black54..strokeWidth = length * 0.035..strokeCap = StrokeCap.round);
+    canvas.drawLine(
+      pivot + const Offset(6, 8),
+      end + const Offset(6, 8) + lift * 2,
+      Paint()
+        ..color = Colors.black54
+        ..strokeWidth = length * 0.035
+        ..strokeCap = StrokeCap.round,
+    );
     // Tube
-    canvas.drawLine(counter, end,
-        Paint()..color = const Color(0xFFD9DADF)..strokeWidth = length * 0.028..strokeCap = StrokeCap.round);
+    canvas.drawLine(
+      counter,
+      end,
+      Paint()
+        ..color = const Color(0xFFD9DADF)
+        ..strokeWidth = length * 0.028
+        ..strokeCap = StrokeCap.round,
+    );
     // Contrepoids
     canvas.drawCircle(counter, length * 0.06, Paint()..color = const Color(0xFF1F2024));
-    canvas.drawCircle(counter, length * 0.06, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = Colors.black);
+    canvas.drawCircle(
+      counter,
+      length * 0.06,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = Colors.black,
+    );
     // Pivot
     canvas.drawCircle(pivot, length * 0.09, Paint()..color = const Color(0xFF2C2D33));
     canvas.drawCircle(pivot, length * 0.045, Paint()..color = const Color(0xFFBFC0C5));
@@ -342,7 +417,10 @@ class _TonearmPainter extends CustomPainter {
     canvas.rotate(angle + 0.35);
     final head = Rect.fromCenter(center: Offset.zero, width: length * 0.14, height: length * 0.07);
     canvas.drawRRect(RRect.fromRectAndRadius(head, const Radius.circular(3)), Paint()..color = theme.ink);
-    canvas.drawRRect(RRect.fromRectAndRadius(head.deflate(2), const Radius.circular(2)), Paint()..color = const Color(0xFF3A3A3E));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(head.deflate(2), const Radius.circular(2)),
+      Paint()..color = const Color(0xFF3A3A3E),
+    );
     canvas.restore();
   }
 
@@ -380,35 +458,41 @@ class _ClassicControlsState extends State<ClassicControls> {
                 final item = snap.data;
                 return Column(
                   children: [
-                    Text(item?.title ?? 'Aucun disque', maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: theme.display(32)),
+                    Text(
+                      item?.title ?? 'Aucun disque',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.display(32),
+                    ),
                     const SizedBox(height: 2),
                     // Toucher l'artiste ou l'album ouvre sa fiche.
-                    Builder(builder: (context) {
-                      final t = audio.currentTrack;
-                      final link = theme.body(17, color: theme.neonAlt);
-                      if (t == null) return Text('', style: link);
-                      return Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Flexible(
-                            child: GestureDetector(
-                              onTap: () => Navigator.of(context).push(ArtistScreen.route(t.artist)),
-                              child: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: link),
-                            ),
-                          ),
-                          if (t.albumSleeveId != null) ...[
-                            Text(' · ', style: link),
+                    Builder(
+                      builder: (context) {
+                        final t = audio.currentTrack;
+                        final link = theme.body(17, color: theme.neonAlt);
+                        if (t == null) return Text('', style: link);
+                        return Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
                             Flexible(
                               child: GestureDetector(
-                                onTap: () => Navigator.of(context).push(SleeveScreen.route(t.albumSleeveId!)),
-                                child: Text(t.album!, maxLines: 1, overflow: TextOverflow.ellipsis, style: link),
+                                onTap: () => Navigator.of(context).push(ArtistScreen.route(t.artist)),
+                                child: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: link),
                               ),
                             ),
+                            if (t.albumSleeveId != null) ...[
+                              Text(' · ', style: link),
+                              Flexible(
+                                child: GestureDetector(
+                                  onTap: () => Navigator.of(context).push(SleeveScreen.route(t.albumSleeveId!)),
+                                  child: Text(t.album!, maxLines: 1, overflow: TextOverflow.ellipsis, style: link),
+                                ),
+                              ),
+                            ],
                           ],
-                        ],
-                      );
-                    }),
+                        );
+                      },
+                    ),
                   ],
                 );
               },
@@ -437,8 +521,7 @@ class _ClassicControlsState extends State<ClassicControls> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(formatDuration(Duration(milliseconds: value.round())),
-                              style: theme.body(14)),
+                          Text(formatDuration(Duration(milliseconds: value.round())), style: theme.body(14)),
                           Text(formatDuration(dur), style: theme.body(14)),
                         ],
                       ),
@@ -459,9 +542,12 @@ class _ClassicControlsState extends State<ClassicControls> {
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     IconButton(
-                      icon: Icon(Icons.shuffle_rounded, color: shuffle ? theme.neon : theme.paper.withValues(alpha: 0.6)),
-                      onPressed: () => audio.setShuffleMode(
-                          shuffle ? AudioServiceShuffleMode.none : AudioServiceShuffleMode.all),
+                      icon: Icon(
+                        Icons.shuffle_rounded,
+                        color: shuffle ? theme.neon : theme.paper.withValues(alpha: 0.6),
+                      ),
+                      onPressed: () =>
+                          audio.setShuffleMode(shuffle ? AudioServiceShuffleMode.none : AudioServiceShuffleMode.all),
                     ),
                     IconButton(
                       iconSize: 38,
@@ -478,7 +564,11 @@ class _ClassicControlsState extends State<ClassicControls> {
                           shape: BoxShape.circle,
                           boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 14, offset: Offset(0, 6))],
                         ),
-                        child: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 44, color: theme.ink),
+                        child: Icon(
+                          playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                          size: 44,
+                          color: theme.ink,
+                        ),
                       ),
                     ),
                     IconButton(
