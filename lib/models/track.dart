@@ -47,9 +47,15 @@ class Track {
       _placeholderAlbums.contains(album.trim().toLowerCase().replaceAll(RegExp(r'^\[|\]$'), ''));
 
   /// Identifiant de la pochette d'album qui contient ce morceau (null si cassette).
-  String? get albumSleeveId => isLoose ? null : 'album:${albumKey(album!)}';
+  String? get albumSleeveId => isLoose ? null : 'album:$albumGroupKey';
 
-  /// Clé de regroupement en album : le nom seul, sans casse ni espaces superflus.
+  /// Artiste de l'album s'il est renseigné, sinon artiste du morceau.
+  String get albumArtistOrArtist => (albumArtist?.trim().isNotEmpty ?? false) ? albumArtist!.trim() : artist.trim();
+
+  /// Regroupement en album : nom de l'album + artiste de l'album (jamais la pochette).
+  String? get albumGroupKey => isLoose ? null : '${albumKey(album!)}\u0000${albumKey(albumArtistOrArtist)}';
+
+  /// Forme normalisée d'un nom : sans casse ni espaces superflus.
   static String albumKey(String album) => album.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
   /// Dossier du fichier (« Réseau local » pour un morceau d'un autre appareil).
