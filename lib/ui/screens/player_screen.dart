@@ -52,7 +52,7 @@ class PlayerScreen extends StatelessWidget {
                     onPressed: () => Navigator.pop(context),
                   ),
                   const Spacer(),
-                  Sticker('SUR LA PLATINE', theme: theme, size: 18),
+                  Sticker('En lecture', theme: theme, size: 18),
                   const Spacer(),
                   IconButton(
                     icon: Icon(Icons.queue_music_rounded, color: theme.paper),
@@ -225,27 +225,11 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                    colors: [const Color(0xFF3B3C42), theme.platter, const Color(0xFF17171B)],
+                    // Socle en noyer
+                    colors: [theme.woodLight, theme.wood, theme.woodDark],
                   ),
-                  borderRadius: BorderRadius.circular(deckW * 0.04),
-                  border: Border.all(color: Colors.black, width: 3),
-                  boxShadow: [
-                    const BoxShadow(color: Colors.black, blurRadius: 30, offset: Offset(0, 16)),
-                    BoxShadow(color: theme.neonAlt.withValues(alpha: 0.12), blurRadius: 40, spreadRadius: 2),
-                  ],
-                ),
-              ),
-            ),
-            // Liseré néon façon platine moderne
-            Positioned(
-              left: deckW * 0.04,
-              right: deckW * 0.04,
-              bottom: deckH * 0.035,
-              child: Container(
-                height: 3,
-                decoration: BoxDecoration(
-                  color: theme.neonAlt,
-                  boxShadow: [BoxShadow(color: theme.neonAlt, blurRadius: 10)],
+                  borderRadius: BorderRadius.circular(deckW * 0.03),
+                  boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 30, offset: Offset(0, 16))],
                 ),
               ),
             ),
@@ -324,10 +308,10 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
         height: deckW * 0.05,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: on ? theme.neon : const Color(0xFF2C2D33),
+          color: on ? theme.neon : const Color(0xFF2A211C),
           borderRadius: BorderRadius.circular(4),
           border: Border.all(color: Colors.black),
-          boxShadow: on ? [BoxShadow(color: theme.neon.withValues(alpha: 0.6), blurRadius: 8)] : null,
+          boxShadow: null,
         ),
         child: Text(label, style: theme.display(deckW * 0.035, color: on ? theme.ink : theme.paper)),
       );
@@ -362,14 +346,14 @@ class _TonearmPainter extends CustomPainter {
     canvas.drawCircle(counter, length * 0.06, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = Colors.black);
     // Pivot
     canvas.drawCircle(pivot, length * 0.09, Paint()..color = const Color(0xFF2C2D33));
-    canvas.drawCircle(pivot, length * 0.045, Paint()..color = theme.neon);
+    canvas.drawCircle(pivot, length * 0.045, Paint()..color = const Color(0xFFBFC0C5));
     // Cellule (tête)
     canvas.save();
     canvas.translate(end.dx, end.dy);
     canvas.rotate(angle + 0.35);
     final head = Rect.fromCenter(center: Offset.zero, width: length * 0.14, height: length * 0.07);
     canvas.drawRRect(RRect.fromRectAndRadius(head, const Radius.circular(3)), Paint()..color = theme.ink);
-    canvas.drawRRect(RRect.fromRectAndRadius(head.deflate(2), const Radius.circular(2)), Paint()..color = theme.neon);
+    canvas.drawRRect(RRect.fromRectAndRadius(head.deflate(2), const Radius.circular(2)), Paint()..color = const Color(0xFF3A3A3E));
     canvas.restore();
   }
 
@@ -480,8 +464,7 @@ class _ClassicControlsState extends State<ClassicControls> {
                         decoration: BoxDecoration(
                           color: theme.neon,
                           shape: BoxShape.circle,
-                          border: Border.all(color: theme.ink, width: 3),
-                          boxShadow: [BoxShadow(color: theme.neon.withValues(alpha: 0.5), blurRadius: 20)],
+                          boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 14, offset: Offset(0, 6))],
                         ),
                         child: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 44, color: theme.ink),
                       ),

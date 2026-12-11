@@ -22,7 +22,7 @@ class CoverArt extends StatelessWidget {
   }
 
   Widget _generated() {
-    final palette = [theme.neon, theme.neonAlt, theme.brick, const Color(0xFFF2569B), const Color(0xFF6B5BFF)];
+    final palette = [const Color(0xFFB5654A), const Color(0xFF7D8A6A), const Color(0xFFC9A15A), const Color(0xFF6E4B5E), const Color(0xFF4F6470), const Color(0xFFD8C3A0)];
     final c = palette[title.hashCode.abs() % palette.length];
     return Container(
       width: size,
@@ -37,11 +37,11 @@ class CoverArt extends StatelessWidget {
             child: Container(
               width: size * 0.8,
               height: size * 0.8,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: theme.ink.withValues(alpha: 0.85)),
+              decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.black.withValues(alpha: 0.18)),
             ),
           ),
           Text(
-            title.toUpperCase(),
+            title,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: theme.display(size * 0.16, color: theme.ink),

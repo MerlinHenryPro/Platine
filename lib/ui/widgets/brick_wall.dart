@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../theme/platine_theme.dart';
 
-/// Mur de briques peint (pas d'image : léger et recolorable par thème).
+/// Mur de briques façon texture : briques aux teintes variées, joints en retrait,
+/// grain, et une lumière chaude de lampe en haut de l'écran.
 class BrickWall extends StatelessWidget {
   final PlatineTheme theme;
   final Widget? child;
@@ -15,17 +16,16 @@ class BrickWall extends StatelessWidget {
     return CustomPaint(
       painter: _BrickPainter(theme),
       child: Container(
-        // Éclairage : halo chaud en haut, ombre en bas (ambiance boutique le soir).
         decoration: BoxDecoration(
           gradient: RadialGradient(
-            center: const Alignment(0, -0.9),
-            radius: 1.3,
+            center: const Alignment(-0.3, -1.1),
+            radius: 1.5,
             colors: [
-              theme.neon.withValues(alpha: 0.06),
+              const Color(0xFFFFC98A).withValues(alpha: 0.16),
               Colors.transparent,
               Colors.black.withValues(alpha: 0.55),
             ],
-            stops: const [0, 0.55, 1],
+            stops: const [0, 0.5, 1],
           ),
         ),
         child: child,
@@ -41,23 +41,54 @@ class _BrickPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = t.mortar);
-    const bw = 64.0, bh = 26.0, gap = 4.0;
+    const bw = 58.0, bh = 20.0, gap = 3.5;
     final rnd = Random(7);
-    final paint = Paint();
+    // Teintes de briques : du rouge brique au brun, avec quelques briques claires.
+    final tones = [
+      t.brick,
+      t.brickDark,
+      Color.lerp(t.brick, const Color(0xFFC08360), 0.5)!,
+      Color.lerp(t.brickDark, const Color(0xFF5A3526), 0.5)!,
+      Color.lerp(t.brick, t.brickDark, 0.5)!,
+    ];
+    final speck = Paint();
     var row = 0;
     for (double y = 0; y < size.height; y += bh + gap, row++) {
       final offset = row.isEven ? 0.0 : -(bw + gap) / 2;
       for (double x = offset; x < size.width; x += bw + gap) {
-        final k = rnd.nextDouble();
-        paint.color = Color.lerp(t.brickDark, t.brick, 0.35 + k * 0.65)!;
-        final r = RRect.fromRectAndRadius(Rect.fromLTWH(x, y, bw, bh), const Radius.circular(2));
-        canvas.drawRRect(r, paint);
-        // Arête éclairée + grain
-        canvas.drawLine(Offset(x + 2, y + 1.5), Offset(x + bw - 2, y + 1.5),
-            Paint()..color = Colors.white.withValues(alpha: 0.06)..strokeWidth = 1.5);
-        if (k > 0.8) {
-          canvas.drawCircle(Offset(x + rnd.nextDouble() * bw, y + rnd.nextDouble() * bh), 2,
-              Paint()..color = Colors.black.withValues(alpha: 0.18));
+        final base = tones[rnd.nextInt(tones.length)];
+        final shade = (rnd.nextDouble() - 0.5) * 0.12;
+        final c = shade > 0
+            ? Color.lerp(base, Colors.white, shade)!
+            : Color.lerp(base, Colors.black, -shade)!;
+        final rect = Rect.fromLTWH(x, y, bw, bh);
+        final r = RRect.fromRectAndRadius(rect, const Radius.circular(1.5));
+        // Brique avec léger dégradé (relief)
+        canvas.drawRRect(
+          r,
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color.lerp(c, Colors.white, 0.06)!, c, Color.lerp(c, Colors.black, 0.12)!],
+            ).createShader(rect),
+        );
+        // Ombre du joint (la brique dépasse du mortier)
+        canvas.drawLine(Offset(x + 1, y + bh + 0.8), Offset(x + bw, y + bh + 0.8),
+            Paint()
+              ..color = Colors.black.withValues(alpha: 0.35)
+              ..strokeWidth = 1.2);
+        // Grain : petits points clairs et sombres
+        for (var i = 0; i < 10; i++) {
+          speck.color = (rnd.nextBool() ? Colors.black : Colors.white)
+              .withValues(alpha: 0.05 + rnd.nextDouble() * 0.07);
+          canvas.drawCircle(
+              Offset(x + rnd.nextDouble() * bw, y + rnd.nextDouble() * bh), 0.6 + rnd.nextDouble() * 1.1, speck);
+        }
+        // Quelques éclats sur les bords
+        if (rnd.nextDouble() > 0.85) {
+          canvas.drawCircle(Offset(x + (rnd.nextBool() ? 2 : bw - 2), y + rnd.nextDouble() * bh), 2.2,
+              Paint()..color = t.mortar.withValues(alpha: 0.8));
         }
       }
     }

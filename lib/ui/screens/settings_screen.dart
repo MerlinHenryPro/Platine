@@ -1,0 +1,199 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../services/update_service.dart';
+import '../../theme/platine_theme.dart';
+import '../widgets/brick_wall.dart';
+
+/// Réglages : version, jeton GitHub (dépôt privé) et mise à jour.
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+
+  static Route<void> route() => MaterialPageRoute(builder: (_) => const SettingsScreen());
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  final _token = TextEditingController();
+  String? _status;
+  UpdateInfo? _update;
+  double? _progress;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    context.read<UpdateService>().readToken().then((t) {
+      if (mounted && t != null) _token.text = t;
+    });
+  }
+
+  @override
+  void dispose() {
+    _token.dispose();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    final updates = context.read<UpdateService>();
+    setState(() {
+      _busy = true;
+      _status = 'Recherche…';
+      _update = null;
+    });
+    try {
+      await updates.saveToken(_token.text);
+      final u = await updates.check();
+      setState(() {
+        _update = u;
+        _status = u == null ? 'Platine est à jour.' : 'Version ${u.build} disponible.';
+      });
+    } catch (e) {
+      setState(() => _status = '$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _install() async {
+    final u = _update;
+    if (u == null) return;
+    setState(() {
+      _busy = true;
+      _progress = 0;
+      _status = 'Téléchargement…';
+    });
+    try {
+      await context.read<UpdateService>().downloadAndInstall(u, onProgress: (p) {
+        if (mounted) setState(() => _progress = p);
+      });
+      setState(() => _status = 'Installation lancée.');
+    } catch (e) {
+      setState(() => _status = 'Échec : ${'$e'.replaceFirst('Exception: ', '')}');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _progress = null;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.read<PlatineTheme>();
+    final card = BoxDecoration(
+      color: const Color(0xFF221A16).withValues(alpha: 0.9),
+      borderRadius: BorderRadius.circular(16),
+    );
+    return Scaffold(
+      body: BrickWall(
+        theme: theme,
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    icon: Icon(Icons.arrow_back_rounded, color: theme.paper),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                  Text('Réglages', style: theme.display(28)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                decoration: card,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Mises à jour', style: theme.display(22)),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Version installée : ${kBuildNumber == 0 ? 'développement' : kBuildNumber}  ·  dépôt $kGithubRepo',
+                      style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _token,
+                      obscureText: true,
+                      style: theme.body(16),
+                      decoration: InputDecoration(
+                        labelText: 'Jeton GitHub (seulement si le dépôt est privé)',
+                        labelStyle: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                        border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        FilledButton(
+                          onPressed: _busy ? null : _check,
+                          child: const Text('Rechercher une mise à jour'),
+                        ),
+                        const SizedBox(width: 10),
+                        if (_update != null)
+                          FilledButton.tonal(
+                            onPressed: _busy ? null : _install,
+                            child: const Text('Installer'),
+                          ),
+                      ],
+                    ),
+                    if (_progress != null) ...[
+                      const SizedBox(height: 12),
+                      LinearProgressIndicator(value: _progress! > 0 ? _progress : null),
+                    ],
+                    if (_status != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_status!, style: theme.body(15)),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Vérifie discrètement au démarrage et propose la mise à jour.
+class UpdateChecker extends StatefulWidget {
+  final Widget child;
+  const UpdateChecker({super.key, required this.child});
+
+  @override
+  State<UpdateChecker> createState() => _UpdateCheckerState();
+}
+
+class _UpdateCheckerState extends State<UpdateChecker> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (kBuildNumber == 0) return; // version de développement
+      final messenger = ScaffoldMessenger.of(context);
+      final nav = Navigator.of(context);
+      try {
+        final u = await context.read<UpdateService>().check();
+        if (u == null) return;
+        messenger.showSnackBar(SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text('Nouvelle version de Platine disponible (${u.build}).'),
+          action: SnackBarAction(label: 'Voir', onPressed: () => nav.push(SettingsScreen.route())),
+        ));
+      } catch (_) {
+        // Pas de réseau ou dépôt privé sans jeton : silencieux au démarrage.
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}

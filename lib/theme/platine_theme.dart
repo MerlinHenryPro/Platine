@@ -6,8 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Thème « boutique de vinyles et cassettes de quartier » : briques, bois,
-/// néons jaune acide et cyan, étiquettes autocollantes.
+/// Thème « salon cosy » : briques chaudes, bois, lumière ambrée.
 /// Toutes les couleurs viennent d'un fichier JSON (assets/themes/default.json)
 /// qu'on pourra remplacer par un fichier utilisateur : <support>/themes/theme.json.
 class PlatineTheme {
@@ -76,21 +75,21 @@ class PlatineTheme {
   }
 
   static const fallback = PlatineTheme(
-    name: 'Boutique de nuit',
-    background: Color(0xFF14121A),
-    brick: Color(0xFF8A3B2C),
-    brickDark: Color(0xFF5E2419),
-    mortar: Color(0xFF2B201E),
-    wood: Color(0xFF9A6334),
-    woodDark: Color(0xFF5C3519),
-    woodLight: Color(0xFFC98E52),
-    neon: Color(0xFFE4F120),
-    neonAlt: Color(0xFF29E0D0),
-    ink: Color(0xFF151515),
-    paper: Color(0xFFF2EBDD),
-    vinyl: Color(0xFF111114),
-    platter: Color(0xFF2A2B30),
-    cardboard: Color(0xFFB98A55),
+    name: 'Salon cosy',
+    background: Color(0xFF1C1512),
+    brick: Color(0xFFA9634A),
+    brickDark: Color(0xFF7C4432),
+    mortar: Color(0xFF4A3B32),
+    wood: Color(0xFF8A5A3B),
+    woodDark: Color(0xFF573722),
+    woodLight: Color(0xFFB57D54),
+    neon: Color(0xFFE8A85C),
+    neonAlt: Color(0xFFD8C3A0),
+    ink: Color(0xFF1C1512),
+    paper: Color(0xFFF3E9DC),
+    vinyl: Color(0xFF121012),
+    platter: Color(0xFF3A2A20),
+    cardboard: Color(0xFFB48B60),
   );
 
   /// Thème utilisateur s'il existe, sinon celui embarqué.
@@ -108,16 +107,16 @@ class PlatineTheme {
     }
   }
 
-  /// Police « affiche » grasse et penchée pour les titres, police lisible pour le reste.
-  TextStyle display(double size, {Color? color}) => GoogleFonts.bebasNeue(
-        fontSize: size,
+  /// Titres : serif douce (Fraunces). Texte courant : DM Sans.
+  TextStyle display(double size, {Color? color}) => GoogleFonts.fraunces(
+        fontSize: size * 0.82,
         color: color ?? paper,
-        letterSpacing: 1.2,
-        height: 1,
+        fontWeight: FontWeight.w600,
+        height: 1.1,
       );
 
-  TextStyle body(double size, {Color? color, FontWeight weight = FontWeight.w600}) =>
-      GoogleFonts.barlowCondensed(fontSize: size, color: color ?? paper, fontWeight: weight);
+  TextStyle body(double size, {Color? color, FontWeight weight = FontWeight.w500}) =>
+      GoogleFonts.dmSans(fontSize: size * 0.88, color: color ?? paper, fontWeight: weight);
 
   ThemeData toMaterial() => ThemeData(
         brightness: Brightness.dark,
@@ -128,7 +127,7 @@ class PlatineTheme {
           surface: const Color(0xFF1E1B24),
           onPrimary: ink,
         ),
-        fontFamily: GoogleFonts.barlowCondensed().fontFamily,
+        fontFamily: GoogleFonts.dmSans().fontFamily,
         sliderTheme: SliderThemeData(
           activeTrackColor: neon,
           inactiveTrackColor: paper.withValues(alpha: 0.15),

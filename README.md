@@ -37,6 +37,7 @@ flutter run -d windows        # ou : flutter run (téléphone branché en USB)
 | Android/iOS : lecture en veille, notification, écran verrouillé, boutons du casque | ✅ via audio_service |
 | Windows : lecture | ✅ via libmpv |
 | Téléchargement depuis YouTube : recherche ou lien, audio m4a, titre/artiste/album/pochette | ✅ (yt-dlp sur PC, youtube_explode_dart sur mobile) |
+| Mise à jour intégrée depuis la release GitHub `apk-latest` (Réglages) | ✅ |
 | Thèmes : couleurs dans un JSON, remplaçable par `<dossier app>/themes/theme.json` | ✅ base |
 
 Limite connue : pendant un scratch, le son est coupé et reprend à la nouvelle position
@@ -101,3 +102,15 @@ l'audio en arrière-plan et les widgets d'écran d'accueil.
 - Éditeur de thèmes et thèmes partagés (open source).
 - Variante « lecteur de cassettes » de l'écran de lecture (les bobines tournent, on rembobine
   en tournant une bobine).
+
+## Mise à jour intégrée
+
+L'appli lit la release `apk-latest` du dépôt (Réglages › Rechercher une mise à jour, et
+vérification discrète au démarrage). Le numéro de version est celui de la compilation GitHub.
+
+- Dépôt **public** : rien à configurer.
+- Dépôt **privé** : créer un jeton *fine-grained* sur GitHub (Settings › Developer settings ›
+  Personal access tokens › Fine-grained), accès au seul dépôt, permission **Contents : Read-only**,
+  puis le coller dans Réglages.
+- Signature : le secret de dépôt `ANDROID_SIGNING_KEYSTORE` (keystore en base64) garantit que
+  tous les APK ont la même signature, sinon Android refuse d'installer la mise à jour.

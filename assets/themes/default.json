@@ -1,20 +1,20 @@
 {
-  "name": "Boutique de nuit",
+  "name": "Salon cosy",
   "author": "Platine",
   "colors": {
-    "background": "#14121A",
-    "brick": "#8A3B2C",
-    "brickDark": "#5E2419",
-    "mortar": "#2B201E",
-    "wood": "#9A6334",
-    "woodDark": "#5C3519",
-    "woodLight": "#C98E52",
-    "neon": "#E4F120",
-    "neonAlt": "#29E0D0",
-    "ink": "#151515",
-    "paper": "#F2EBDD",
-    "vinyl": "#111114",
-    "platter": "#2A2B30",
-    "cardboard": "#B98A55"
+    "background": "#1C1512",
+    "brick": "#A9634A",
+    "brickDark": "#7C4432",
+    "mortar": "#4A3B32",
+    "wood": "#8A5A3B",
+    "woodDark": "#573722",
+    "woodLight": "#B57D54",
+    "neon": "#E8A85C",
+    "neonAlt": "#D8C3A0",
+    "ink": "#1C1512",
+    "paper": "#F3E9DC",
+    "vinyl": "#121012",
+    "platter": "#3A2A20",
+    "cardboard": "#B48B60"
   }
 }

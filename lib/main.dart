@@ -7,8 +7,10 @@ import 'package:provider/provider.dart';
 
 import 'services/audio_handler.dart';
 import 'services/library_service.dart';
+import 'services/update_service.dart';
 import 'services/youtube_service.dart';
 import 'theme/platine_theme.dart';
+import 'ui/screens/settings_screen.dart';
 import 'ui/screens/shelf_screen.dart';
 
 Future<void> main() async {
@@ -34,6 +36,7 @@ Future<void> main() async {
       Provider<PlatineTheme>.value(value: theme),
       Provider<PlatineAudioHandler>.value(value: audio),
       ChangeNotifierProvider<LibraryService>.value(value: library),
+      Provider<UpdateService>(create: (_) => UpdateService()),
       Provider<YoutubeService>(create: (_) => YoutubeService(), dispose: (_, yt) => yt.dispose()),
     ],
     child: PlatineApp(theme: theme),
@@ -50,7 +53,7 @@ class PlatineApp extends StatelessWidget {
       title: 'Platine',
       debugShowCheckedModeBanner: false,
       theme: theme.toMaterial(),
-      home: const ShelfScreen(),
+      home: const UpdateChecker(child: ShelfScreen()),
     );
   }
 }

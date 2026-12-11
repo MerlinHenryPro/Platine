@@ -15,6 +15,7 @@ import '../widgets/mini_player.dart';
 import '../widgets/sticker.dart';
 import '../widgets/wood_shelf.dart';
 import 'player_screen.dart';
+import 'settings_screen.dart';
 import 'youtube_screen.dart';
 import 'sleeve_screen.dart';
 
@@ -53,9 +54,9 @@ class ShelfScreen extends StatelessWidget {
                               padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
                               child: Row(
                                 children: [
-                                  Sticker('VINYLES', theme: theme),
+                                  Sticker('Vinyles', theme: theme),
                                   const SizedBox(width: 10),
-                                  Text('${sleeves.length} pochettes', style: theme.body(16)),
+                                  Text('${sleeves.length}', style: theme.body(16, color: theme.paper.withValues(alpha: 0.5))),
                                 ],
                               ),
                             ),
@@ -71,7 +72,7 @@ class ShelfScreen extends StatelessWidget {
                             SliverToBoxAdapter(
                               child: Padding(
                                 padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-                                child: Sticker('CASSETTES EN VRAC', theme: theme, color: theme.neonAlt, angle: 0.03),
+                                child: Sticker('Cassettes', theme: theme),
                               ),
                             ),
                             SliverToBoxAdapter(child: _CassetteBox(theme: theme, tracks: cassettes)),
@@ -102,22 +103,16 @@ class _Header extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
           child: Row(
             children: [
-              // Enseigne néon
-              Text('PLATINE',
-                  style: theme.display(38, color: theme.neon).copyWith(shadows: [
-                    Shadow(color: theme.neon, blurRadius: 18),
-                    Shadow(color: theme.neon.withValues(alpha: 0.6), blurRadius: 40),
-                  ])),
-              const SizedBox(width: 8),
-              Transform.translate(
-                offset: const Offset(0, 4),
-                child: Text('records & tapes',
-                    style: theme.body(16, color: theme.neonAlt).copyWith(shadows: [Shadow(color: theme.neonAlt, blurRadius: 12)])),
-              ),
+              Text('Ma collection', style: theme.display(30)),
               const Spacer(),
+              IconButton(
+                tooltip: 'Réglages',
+                icon: Icon(Icons.tune_rounded, color: theme.paper),
+                onPressed: () => Navigator.of(context).push(SettingsScreen.route()),
+              ),
               PopupMenuButton<String>(
-                icon: Icon(Icons.add_box_rounded, color: theme.neon, size: 30),
-                color: theme.ink,
+                icon: Icon(Icons.add_rounded, color: theme.paper, size: 28),
+                color: const Color(0xFF2A201B),
                 onSelected: (v) async {
                   switch (v) {
                     case 'files':
@@ -140,7 +135,6 @@ class _Header extends StatelessWidget {
             ],
           ),
         ),
-        HazardStripe(theme: theme),
       ],
     );
   }
@@ -222,8 +216,8 @@ class _SleeveOnShelf extends StatelessWidget {
             width: size,
             height: size,
             decoration: BoxDecoration(
-              border: Border.all(color: Colors.black, width: 1.5),
-              boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 8, offset: Offset(3, 2))],
+              borderRadius: BorderRadius.circular(2),
+              boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 10, offset: Offset(2, 4))],
             ),
             child: Stack(
               children: [
@@ -244,7 +238,7 @@ class _SleeveOnShelf extends StatelessWidget {
                   Positioned(
                     left: 4,
                     top: 4,
-                    child: Sticker('MIX', theme: theme, color: theme.neonAlt, size: 13, angle: -0.12),
+                    child: Pill('Playlist', theme: theme),
                   ),
               ],
             ),
@@ -269,14 +263,16 @@ class _CassetteBox extends StatelessWidget {
       margin: const EdgeInsets.symmetric(horizontal: 12),
       padding: const EdgeInsets.fromLTRB(10, 14, 10, 14),
       decoration: BoxDecoration(
-        color: theme.cardboard,
-        border: Border.all(color: Colors.black, width: 2),
-        boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 16, offset: Offset(0, 8))],
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color.lerp(theme.cardboard, Colors.white, 0.08)!, theme.cardboard, Color.lerp(theme.cardboard, Colors.black, 0.2)!],
+        ),
+        borderRadius: BorderRadius.circular(4),
+        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 18, offset: Offset(0, 8))],
       ),
       child: Column(
         children: [
-          Text('FRAGILE ▲ K7', style: theme.display(18, color: theme.ink.withValues(alpha: 0.5))),
-          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 10,
@@ -315,9 +311,9 @@ class _EmptyShop extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Sticker('FERMÉ POUR INVENTAIRE', theme: theme, size: 26),
+            Text('Les étagères sont vides', textAlign: TextAlign.center, style: theme.display(30)),
             const SizedBox(height: 18),
-            Text('Tes étagères sont vides. Ajoute ta musique pour remplir la boutique.',
+            Text('Ajoute ta musique pour remplir la collection.',
                 textAlign: TextAlign.center, style: theme.body(18)),
             const SizedBox(height: 18),
             WoodPlank(theme: theme),

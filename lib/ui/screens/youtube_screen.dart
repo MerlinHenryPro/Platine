@@ -7,7 +7,6 @@ import '../../services/library_service.dart';
 import '../../services/youtube_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
-import '../widgets/sticker.dart';
 import 'sleeve_screen.dart' show formatDuration;
 
 /// Le « comptoir d'import » : chercher ou coller un lien YouTube,
@@ -59,7 +58,7 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
       _failed.remove(r.id);
     });
     try {
-      final track = await yt.download(r.id, onProgress: (p) {
+      final track = await yt.download(r.id, hint: r, onProgress: (p) {
         if (mounted) setState(() => _progress[r.id] = p);
       });
       await lib.addTrack(track);
@@ -106,7 +105,7 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
                     icon: Icon(Icons.arrow_back_rounded, color: theme.paper),
                     onPressed: () => Navigator.pop(context),
                   ),
-                  Sticker('IMPORT YOUTUBE', theme: theme, color: const Color(0xFFFF3B3B), size: 20),
+                  Text('Importer depuis YouTube', style: theme.display(24)),
                   const Spacer(),
                   if (desktop)
                     IconButton(
@@ -121,8 +120,8 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
                 child: Container(
                   decoration: BoxDecoration(
                     color: theme.paper,
-                    border: Border.all(color: theme.ink, width: 3),
-                    boxShadow: [BoxShadow(color: theme.ink, offset: const Offset(4, 4))],
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 12, offset: Offset(0, 4))],
                   ),
                   child: TextField(
                     controller: _query,
@@ -160,8 +159,8 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
                       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: theme.ink.withValues(alpha: 0.85),
-                        border: Border.all(color: Colors.black, width: 1.5),
+                        color: const Color(0xFF221A16).withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       child: Row(
                         children: [

@@ -21,9 +21,9 @@ class CassetteTape extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final h = width * 0.63;
-    final shellColors = [const Color(0xFF26262B), const Color(0xFF3A6EA5), const Color(0xFFE8E2D4), const Color(0xFFD9483B)];
+    final shellColors = [const Color(0xFF2B2522), const Color(0xFF5B4636), const Color(0xFFD9CDB8), const Color(0xFF6B3B2E)];
     final shell = shellColors[title.hashCode.abs() % shellColors.length];
-    final labelColors = [theme.neon, theme.neonAlt, theme.paper, const Color(0xFFF2569B)];
+    final labelColors = [const Color(0xFFF1E6D2), const Color(0xFFE3CFA9), const Color(0xFFD9B98C), const Color(0xFFE9DCC8)];
     final label = labelColors[artist.hashCode.abs() % labelColors.length];
     return Container(
       width: width,
@@ -31,8 +31,7 @@ class CassetteTape extends StatelessWidget {
       decoration: BoxDecoration(
         color: shell,
         borderRadius: BorderRadius.circular(width * 0.05),
-        border: Border.all(color: Colors.black, width: 2),
-        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 6, offset: Offset(2, 4))],
+        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 6, offset: Offset(1, 3))],
       ),
       padding: EdgeInsets.all(width * 0.06),
       child: Container(
@@ -42,7 +41,7 @@ class CassetteTape extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: theme.body(width * 0.095, color: theme.ink, weight: FontWeight.w800)),
+                style: theme.body(width * 0.1, color: theme.ink, weight: FontWeight.w600)),
             Container(height: 1, color: theme.ink.withValues(alpha: 0.4)),
             const Spacer(),
             // Fenêtre avec bobines

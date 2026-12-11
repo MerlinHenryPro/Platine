@@ -1,7 +1,8 @@
 name: Build
 
 # Compile l'APK Android et la version Windows à chaque push sur main,
-# ou à la demande (onglet Actions > Build > Run workflow).
+# ou à la demande (onglet Actions > Build > Run workflow),
+# et les publie dans la release « apk-latest » (utilisée par la mise à jour intégrée).
 on:
   push:
     branches: [main]
@@ -9,6 +10,9 @@ on:
 
 permissions:
   contents: write
+
+env:
+  DART_DEFINES: --dart-define=BUILD_NUMBER=${{ github.run_number }} --dart-define=GITHUB_REPO=${{ github.repository }}
 
 jobs:
   android:
@@ -27,25 +31,35 @@ jobs:
         run: |
           flutter create --platforms=android --org fr.platine --project-name platine .
           dart run tool/setup_platforms.dart
+      # Clé de signature stable (secret ANDROID_SIGNING_KEYSTORE, en base64) :
+      # sans elle, chaque APK aurait une signature différente et les mises à jour échoueraient.
+      - name: Installer la clé de signature
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_SIGNING_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            mkdir -p ~/.android
+            echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+          else
+            echo "::warning::Secret ANDROID_SIGNING_KEYSTORE absent : APK signé avec une clé temporaire."
+          fi
       - run: flutter pub get
-      # Signé avec la clé de debug : installable directement sur ton téléphone.
-      - run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
-        with:
-          name: platine-android
-          path: build/app/outputs/flutter-apk/app-release.apk
-      # Publie l'APK dans la release « latest » : téléchargeable directement depuis le téléphone.
-      - name: Publier dans la release latest
+      - run: flutter build apk --release --build-number=${{ github.run_number }} $DART_DEFINES
+      - name: Préparer la release
         if: github.ref == 'refs/heads/main'
-        run: cp build/app/outputs/flutter-apk/app-release.apk platine.apk
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk platine.apk
+          echo '{"build": ${{ github.run_number }}, "commit": "${{ github.sha }}"}' > version.json
       - uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main'
         with:
           tag_name: apk-latest
-          name: Dernière version (APK)
-          body: APK compilé automatiquement à chaque modification de main.
+          name: Dernière version
+          body: Compilé automatiquement à chaque modification de main (build ${{ github.run_number }}).
           prerelease: true
-          files: platine.apk
+          files: |
+            platine.apk
+            version.json
 
   windows:
     runs-on: windows-latest
@@ -57,8 +71,12 @@ jobs:
           cache: true
       - run: flutter create --platforms=windows --org fr.platine --project-name platine .
       - run: flutter pub get
-      - run: flutter build windows --release
-      - uses: actions/upload-artifact@v4
+      - run: flutter build windows --release --build-number=${{ github.run_number }} ${{ env.DART_DEFINES }}
+      - name: Zipper
+        if: github.ref == 'refs/heads/main'
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath platine-windows.zip
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
         with:
-          name: platine-windows
-          path: build/windows/x64/runner/Release/
+          tag_name: apk-latest
+          files: platine-windows.zip

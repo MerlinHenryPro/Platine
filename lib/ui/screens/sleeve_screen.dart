@@ -8,7 +8,6 @@ import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/mini_player.dart';
-import '../widgets/sticker.dart';
 import '../widgets/vinyl_disc.dart';
 import 'player_screen.dart';
 import 'shelf_screen.dart';
@@ -130,7 +129,7 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(sleeve.title.toUpperCase(), style: theme.display(34)),
+                      Text(sleeve.title, style: theme.display(34)),
                       const SizedBox(height: 4),
                       Text(sleeve.subtitle, style: theme.body(18, color: theme.neonAlt)),
                       const SizedBox(height: 12),
@@ -138,11 +137,11 @@ class _SleeveScreenState extends State<SleeveScreen> with SingleTickerProviderSt
                         children: [
                           FilledButton.icon(
                             onPressed: () => playFrom(0),
-                            icon: const Icon(Icons.album),
-                            label: const Text('POSER SUR LA PLATINE'),
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            label: const Text('Écouter'),
                           ),
                           const SizedBox(width: 10),
-                          Sticker('${sleeve.tracks.length} TITRES', theme: theme, size: 16, color: theme.paper),
+                          Text('${sleeve.tracks.length} titres', style: theme.body(15, color: theme.paper.withValues(alpha: 0.6))),
                         ],
                       ),
                     ],

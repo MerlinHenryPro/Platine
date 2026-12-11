@@ -70,30 +70,44 @@ class YoutubeService {
 
   /// Télécharge l'audio d'une vidéo et renvoie le morceau prêt à entrer dans la collection.
   /// [onProgress] reçoit une valeur entre 0 et 1.
-  Future<Track> download(String videoId, {void Function(double)? onProgress}) async {
-    final video = await _yt.videos.get(videoId);
+  Future<Track> download(String videoId, {YtResult? hint, void Function(double)? onProgress}) async {
+    // La page de la vidéo peut être refusée alors que les flux sont accessibles :
+    // dans ce cas on garde les infos de la recherche.
+    Video? video;
+    try {
+      video = await _yt.videos.get(videoId);
+    } catch (_) {
+      video = null;
+    }
     final dir = await musicDir();
 
     String? path;
+    Object? ytDlpError;
     if (_desktop) {
       try {
         path = await _downloadWithYtDlp(videoId, dir, onProgress);
-      } catch (_) {
-        path = null; // on retente avec la bibliothèque Dart
+      } catch (e) {
+        ytDlpError = e; // on retente avec la bibliothèque Dart
       }
     }
-    path ??= await _downloadWithExplode(video, dir, onProgress);
+    try {
+      path ??= await _downloadWithExplode(VideoId(videoId), dir, onProgress);
+    } catch (e) {
+      throw Exception(ytDlpError != null ? '$e (yt-dlp : $ytDlpError)' : '$e');
+    }
 
-    final cover = await _downloadCover(video, dir);
-    final music = video.musicData.isNotEmpty ? video.musicData.first : null;
-    final artist = music?.artist ?? video.author.replaceAll(RegExp(r'\s*-\s*Topic$'), '');
+    final cover = await _downloadCover(videoId);
+    final music = (video?.musicData.isNotEmpty ?? false) ? video!.musicData.first : null;
+    final rawAuthor = video?.author ?? hint?.author ?? 'Artiste inconnu';
+    final artist = music?.artist ?? rawAuthor.replaceAll(RegExp(r'\s*-\s*Topic$'), '');
+    final rawTitle = video?.title ?? hint?.title ?? videoId;
     return Track(
-      id: 'yt-${video.id.value}',
+      id: 'yt-$videoId',
       path: path,
-      title: music?.song ?? _cleanTitle(video.title, artist),
+      title: music?.song ?? _cleanTitle(rawTitle, artist),
       artist: artist,
       album: music?.album, // sans album => rangé en cassette
-      durationMs: video.duration?.inMilliseconds ?? 0,
+      durationMs: (video?.duration ?? hint?.duration)?.inMilliseconds ?? 0,
       coverPath: cover,
     );
   }
@@ -111,14 +125,38 @@ class YoutubeService {
 
   // ---------- youtube_explode_dart ----------
 
-  Future<String> _downloadWithExplode(Video video, Directory dir, void Function(double)? onProgress) async {
-    final manifest = await _yt.videos.streams.getManifest(video.id);
+  /// YouTube refuse régulièrement certains « clients » : on en essaie plusieurs,
+  /// sans exiger la page de la vidéo (souvent bloquée sur mobile).
+  static final _clientSets = <List<YoutubeApiClient>>[
+    [YoutubeApiClient.androidVr],
+    [YoutubeApiClient.tv],
+    [YoutubeApiClient.androidSdkless],
+    [YoutubeApiClient.ios],
+    [YoutubeApiClient.safari],
+    [YoutubeApiClient.mweb],
+  ];
+
+  Future<StreamManifest> _manifest(VideoId id) async {
+    Object? last;
+    for (final clients in _clientSets) {
+      try {
+        final m = await _yt.videos.streams.getManifest(id, ytClients: clients, requireWatchPage: false);
+        if (m.audioOnly.isNotEmpty) return m;
+      } catch (e) {
+        last = e;
+      }
+    }
+    throw Exception('YouTube refuse de fournir le flux audio de cette vidéo ($last)');
+  }
+
+  Future<String> _downloadWithExplode(VideoId id, Directory dir, void Function(double)? onProgress) async {
+    final manifest = await _manifest(id);
     final audio = manifest.audioOnly;
     if (audio.isEmpty) throw Exception('Aucun flux audio disponible pour cette vidéo.');
     final m4a = audio.where((s) => s.container == StreamContainer.mp4).toList();
     final info = m4a.isNotEmpty ? m4a.withHighestBitrate() : audio.withHighestBitrate();
     final ext = info.container == StreamContainer.mp4 ? 'm4a' : info.container.name;
-    final file = File('${dir.path}${Platform.pathSeparator}${video.id.value}.$ext');
+    final file = File('${dir.path}${Platform.pathSeparator}${id.value}.$ext');
 
     final total = info.size.totalBytes;
     var received = 0;
@@ -217,13 +255,14 @@ class YoutubeService {
 
   // ---------- Pochette ----------
 
-  Future<String?> _downloadCover(Video video, Directory dir) async {
+  Future<String?> _downloadCover(String videoId) async {
     final support = await getApplicationSupportDirectory();
-    final file = File('${support.path}${Platform.pathSeparator}covers${Platform.pathSeparator}yt-${video.id.value}.jpg');
+    final file = File('${support.path}${Platform.pathSeparator}covers${Platform.pathSeparator}yt-$videoId.jpg');
+    final thumbs = ThumbnailSet(videoId);
     await file.parent.create(recursive: true);
     final client = HttpClient();
     try {
-      for (final url in [video.thumbnails.maxResUrl, video.thumbnails.highResUrl]) {
+      for (final url in [thumbs.maxResUrl, thumbs.highResUrl]) {
         final res = await (await client.getUrl(Uri.parse(url))).close();
         if (res.statusCode == 200) {
           await res.pipe(file.openWrite());
