@@ -90,6 +90,19 @@ void _android() {
     stdout.writeln('AndroidManifest.xml : service de synchro en arrière-plan.');
   }
 
+  // Écriture des métadonnées dans les MP3/MP4 du téléphone :
+  // « Accès à tous les fichiers » (Android 11+), stockage classique avant.
+  if (!m.contains('MANAGE_EXTERNAL_STORAGE')) {
+    m = m.replaceFirstMapped(RegExp(r'<manifest[^>]*>'),
+        (x) => '${x[0]}\n    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage"/>'
+            '\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>');
+    if (!m.contains('requestLegacyExternalStorage')) {
+      m = m.replaceFirst('<application', '<application android:requestLegacyExternalStorage="true"');
+    }
+    manifest.writeAsStringSync(m);
+    stdout.writeln('AndroidManifest.xml : modification des fichiers audio.');
+  }
+
   // compileSdk 37 : exigé par permission_handler_android.
   final gradle = File('android/app/build.gradle.kts');
   if (gradle.existsSync()) {

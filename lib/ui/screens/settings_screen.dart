@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import '../../services/library_service.dart';
 import '../../services/update_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
+import 'metadata_screen.dart';
 
 /// Réglages : version, jeton GitHub (dépôt privé), mise à jour et infos des morceaux.
 class SettingsScreen extends StatefulWidget {
@@ -258,6 +260,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onChanged: lib.setAutoFillOnImport,
                       title: Text('Compléter automatiquement à l\'import', style: theme.body(15)),
                     ),
+                    if (Platform.isAndroid)
+                      FutureBuilder<bool>(
+                        future: lib.hasFileWriteAccess(),
+                        builder: (context, snap) => ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            snap.data == true ? Icons.check_circle_outline : Icons.lock_outline,
+                            color: theme.paper,
+                          ),
+                          title: Text(
+                            snap.data == true
+                                ? 'Platine peut écrire les infos dans tes fichiers'
+                                : 'Écrire les infos dans tes MP3/MP4',
+                            style: theme.body(15),
+                          ),
+                          subtitle: snap.data == true
+                              ? null
+                              : Text('Demande l\'accès à tous les fichiers',
+                                  style: theme.body(13, color: theme.paper.withValues(alpha: 0.6))),
+                          trailing: snap.data == true
+                              ? null
+                              : TextButton(
+                                  onPressed: () async {
+                                    await askFileWriteAccess(context);
+                                    if (mounted) setState(() {});
+                                  },
+                                  child: const Text('Autoriser'),
+                                ),
+                        ),
+                      ),
                     FilledButton.tonal(
                       onPressed: _fillProgress != null ? null : _autoFillAll,
                       child: const Text('Compléter toute la collection'),
