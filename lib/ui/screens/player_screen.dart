@@ -10,17 +10,21 @@ import '../../services/audio_handler.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import '../widgets/sticker.dart';
+import '../widgets/cassette_deck.dart';
+import '../widgets/scrubber.dart';
 import '../widgets/vinyl_disc.dart';
 import 'sleeve_screen.dart' show formatDuration;
 
-/// Un tour de disque à 33 ⅓ tours/min = 1,8 s de musique.
-/// C'est ce qui relie l'angle du disque à la position dans le morceau :
-/// tourner le disque d'un tour en arrière recule de 1,8 s, comme une vraie platine.
-const double secondsPerTurn = 60 / (100 / 3);
+/// Rotation visuelle pendant la lecture : 1,8 s par tour (aspect d'un 33 tours).
+const double visualSecondsPerTurn = 1.8;
+
+/// Quand on tourne le disque à la main : un tour = 4 s de musique,
+/// pour pouvoir revenir en arrière vite sans perdre la sensation de vinyle.
+const double scratchSecondsPerTurn = 4.0;
 
 /// Écran de lecture : la platine (en haut ou à gauche) et
 /// l'interface classique (en bas ou à droite).
-class PlayerScreen extends StatelessWidget {
+class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key});
 
   static Route<void> route() => PageRouteBuilder(
@@ -34,10 +38,32 @@ class PlayerScreen extends StatelessWidget {
       );
 
   @override
+  State<PlayerScreen> createState() => _PlayerScreenState();
+}
+
+class _PlayerScreenState extends State<PlayerScreen> {
+  /// null = automatique : cassette pour les morceaux hors album, vinyle sinon.
+  bool? _cassetteForced;
+
+  @override
   Widget build(BuildContext context) {
     final theme = context.read<PlatineTheme>();
+    final audio = context.read<PlatineAudioHandler>();
     final size = MediaQuery.sizeOf(context);
     final wide = size.width > size.height * 1.1;
+
+    return StreamBuilder<MediaItem?>(
+      stream: audio.mediaItem,
+      initialData: audio.mediaItem.value,
+      builder: (context, _) {
+        final cassette = _cassetteForced ?? (audio.currentTrack?.isLoose ?? false);
+        final deck = cassette ? const CassetteDeck() : const Turntable();
+        return _scaffold(context, theme, wide, deck, cassette);
+      },
+    );
+  }
+
+  Widget _scaffold(BuildContext context, PlatineTheme theme, bool wide, Widget deck, bool cassette) {
 
     return Scaffold(
       body: BrickWall(
@@ -55,6 +81,11 @@ class PlayerScreen extends StatelessWidget {
                   Sticker('En lecture', theme: theme, size: 18),
                   const Spacer(),
                   IconButton(
+                    tooltip: cassette ? 'Passer au vinyle' : 'Passer à la cassette',
+                    icon: Icon(cassette ? Icons.album_rounded : Icons.radio_rounded, color: theme.paper),
+                    onPressed: () => setState(() => _cassetteForced = !cassette),
+                  ),
+                  IconButton(
                     icon: Icon(Icons.queue_music_rounded, color: theme.paper),
                     onPressed: () => _showQueue(context),
                   ),
@@ -64,13 +95,13 @@ class PlayerScreen extends StatelessWidget {
                 child: wide
                     ? Row(
                         children: [
-                          const Expanded(flex: 5, child: Center(child: Turntable())),
+                          Expanded(flex: 5, child: Center(child: deck)),
                           Expanded(flex: 4, child: Center(child: ClassicControls(theme: theme))),
                         ],
                       )
                     : Column(
                         children: [
-                          const Expanded(child: Center(child: Turntable())),
+                          Expanded(child: Center(child: deck)),
                           ClassicControls(theme: theme),
                           const SizedBox(height: 12),
                         ],
@@ -111,7 +142,7 @@ class PlayerScreen extends StatelessWidget {
   }
 }
 
-/// La platine : socle, plateau, disque (scratchable) et bras de lecture.
+/// La platine : socle, plateau, disque (à tourner à la main) et bras de lecture.
 class Turntable extends StatefulWidget {
   const Turntable({super.key});
 
@@ -122,22 +153,41 @@ class Turntable extends StatefulWidget {
 class _TurntableState extends State<Turntable> with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   late final PlatineAudioHandler _audio;
+  late final Scrubber _scrub;
 
-  // Scratch
-  bool _scratching = false;
-  bool _wasPlaying = false;
-  double _lastAngle = 0;
-  double _scratchSeconds = 0; // position pendant le scratch
-  double _turnAccum = 0; // pour le retour haptique
-  DateTime _lastSeek = DateTime.fromMillisecondsSinceEpoch(0);
+  double _angle = 0; // angle affiché du disque
+  double _lastPos = 0;
+  double _lastFingerAngle = 0;
+  Duration _lastTick = Duration.zero;
 
   @override
   void initState() {
     super.initState();
     _audio = context.read<PlatineAudioHandler>();
-    // Redessine à chaque image : l'angle du disque suit la position de lecture.
-    _ticker = createTicker((_) => setState(() {}))..start();
+    _scrub = Scrubber(_audio);
+    _lastPos = _scrub.position;
+    _ticker = createTicker(_onTick)..start();
   }
+
+  void _onTick(Duration elapsed) {
+    final dt = ((elapsed - _lastTick).inMicroseconds / 1e6).clamp(0.0, 0.1);
+    _lastTick = elapsed;
+    final wasSpinning = _scrub.engaged && !_fingerDown;
+    _scrub.tick(dt);
+    final pos = _scrub.position;
+    if (wasSpinning) {
+      // Élan : le disque continue sur sa lancée.
+      _angle += (pos - _lastPos) / scratchSecondsPerTurn * 2 * pi;
+    } else if (!_scrub.engaged) {
+      final d = pos - _lastPos;
+      // Rotation normale ; un saut (piste suivante, seek) ne fait pas tourner le disque.
+      if (d.abs() < 1.0) _angle += d / visualSecondsPerTurn * 2 * pi;
+    }
+    _lastPos = pos;
+    setState(() {});
+  }
+
+  bool _fingerDown = false;
 
   @override
   void dispose() {
@@ -145,87 +195,60 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
     super.dispose();
   }
 
-  double get _positionSeconds =>
-      _scratching ? _scratchSeconds : _audio.livePosition.inMilliseconds / 1000.0;
-
-  double get _durationSeconds {
-    final d = _audio.player.duration ?? _audio.currentTrack?.duration ?? Duration.zero;
-    return d.inMilliseconds / 1000.0;
-  }
-
   double _angleAt(Offset local, Offset center) => atan2(local.dy - center.dy, local.dx - center.dx);
 
-  void _onScratchStart(DragStartDetails d, Offset center) {
-    _wasPlaying = _audio.player.playing;
-    _scratching = true;
-    _scratchSeconds = _audio.livePosition.inMilliseconds / 1000.0;
-    _lastAngle = _angleAt(d.localPosition, center);
-    _turnAccum = 0;
-    _audio.pause();
+  void _onPanStart(DragStartDetails d, Offset center) {
+    _fingerDown = true;
+    _lastFingerAngle = _angleAt(d.localPosition, center);
+    _scrub.start();
+    _lastPos = _scrub.position;
   }
 
-  void _onScratchUpdate(DragUpdateDetails d, Offset center) {
+  void _onPanUpdate(DragUpdateDetails d, Offset center) {
     final a = _angleAt(d.localPosition, center);
-    var delta = a - _lastAngle;
-    // Ramène dans ]-π, π] pour gérer le passage par ±π.
+    var delta = a - _lastFingerAngle;
     if (delta > pi) delta -= 2 * pi;
     if (delta < -pi) delta += 2 * pi;
-    _lastAngle = a;
-
-    // Sens horaire = avance, sens anti-horaire = recul.
-    _scratchSeconds = (_scratchSeconds + delta / (2 * pi) * secondsPerTurn)
-        .clamp(0.0, max(0.0, _durationSeconds - 0.05));
-
-    _turnAccum += delta.abs();
-    if (_turnAccum > pi / 3) {
-      _turnAccum = 0;
-      HapticFeedback.selectionClick();
-    }
-    // Seek limité à ~12 fois/s pour ne pas saturer le lecteur.
-    final now = DateTime.now();
-    if (now.difference(_lastSeek).inMilliseconds > 80) {
-      _lastSeek = now;
-      _audio.seek(Duration(milliseconds: (_scratchSeconds * 1000).round()));
-    }
+    _lastFingerAngle = a;
+    // Le disque suit exactement le doigt ; la musique avance/recule en proportion.
+    _angle += delta;
+    _scrub.move(delta / (2 * pi) * scratchSecondsPerTurn);
+    _lastPos = _scrub.position;
   }
 
-  Future<void> _onScratchEnd() async {
-    if (!_scratching) return;
-    final target = Duration(milliseconds: (_scratchSeconds * 1000).round());
-    await _audio.seek(target);
-    _scratching = false;
-    if (_wasPlaying) await _audio.play();
+  void _onPanEnd() {
+    _fingerDown = false;
+    _scrub.end();
+    _lastPos = _scrub.position;
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.read<PlatineTheme>();
     final track = _audio.currentTrack;
-    final pos = _positionSeconds;
-    final dur = _durationSeconds;
+    final pos = _scrub.position;
+    final dur = _scrub.duration;
     final progress = dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0;
-    final discAngle = pos / secondsPerTurn * 2 * pi;
 
     return LayoutBuilder(builder: (context, c) {
-      // Socle carré-ish, le disque occupe ~78 % de la largeur.
       final deckW = min(c.maxWidth - 24, c.maxHeight / 0.86).clamp(200.0, 720.0);
       final deckH = deckW * 0.86;
       final disc = deckW * 0.74;
       final discCenter = Offset(deckW * 0.43, deckH * 0.5);
+      final center = Offset(disc / 2, disc / 2);
 
       return SizedBox(
         width: deckW,
         height: deckH,
         child: Stack(
           children: [
-            // Socle
+            // Socle en noyer
             Positioned.fill(
               child: Container(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                    // Socle en noyer
                     colors: [theme.woodLight, theme.wood, theme.woodDark],
                   ),
                   borderRadius: BorderRadius.circular(deckW * 0.03),
@@ -248,25 +271,23 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
                 ),
               ),
             ),
-            // Disque scratchable
+            // Disque : on le tourne à la main
             Positioned(
               left: discCenter.dx - disc / 2,
               top: discCenter.dy - disc / 2,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onPanStart: track == null ? null : (d) => _onScratchStart(d, Offset(disc / 2, disc / 2)),
-                onPanUpdate: track == null ? null : (d) => _onScratchUpdate(d, Offset(disc / 2, disc / 2)),
-                onPanEnd: track == null ? null : (_) => _onScratchEnd(),
-                onPanCancel: track == null ? null : _onScratchEnd,
-                child: Hero(
-                  tag: 'disc',
-                  child: VinylDisc(
-                    size: disc,
-                    theme: theme,
-                    angle: discAngle,
-                    title: track?.title ?? 'PLATINE',
-                    coverPath: track?.coverPath,
-                  ),
+                onTap: () {}, // un simple appui ne fait rien
+                onPanStart: track == null ? null : (d) => _onPanStart(d, center),
+                onPanUpdate: track == null ? null : (d) => _onPanUpdate(d, center),
+                onPanEnd: track == null ? null : (_) => _onPanEnd(),
+                onPanCancel: track == null ? null : _onPanEnd,
+                child: VinylDisc(
+                  size: disc,
+                  theme: theme,
+                  angle: _angle,
+                  title: track?.title ?? '',
+                  coverPath: track?.coverPath,
                 ),
               ),
             ),
@@ -278,23 +299,10 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
                     theme: theme,
                     pivot: Offset(deckW * 0.88, deckH * 0.16),
                     length: deckW * 0.62,
-                    // De l'extérieur (début) vers l'intérieur (fin) du disque.
                     angle: track == null ? 1.62 : _lerp(1.97, 2.29, progress),
-                    lifted: _scratching,
+                    lifted: _scrub.engaged,
                   ),
                 ),
-              ),
-            ),
-            // Boutons de vitesse (décor)
-            Positioned(
-              left: deckW * 0.04,
-              bottom: deckH * 0.08,
-              child: Column(
-                children: [
-                  _speedButton(theme, '33', true, deckW),
-                  SizedBox(height: deckW * 0.015),
-                  _speedButton(theme, '45', false, deckW),
-                ],
               ),
             ),
           ],
@@ -302,19 +310,6 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
       );
     });
   }
-
-  Widget _speedButton(PlatineTheme theme, String label, bool on, double deckW) => Container(
-        width: deckW * 0.09,
-        height: deckW * 0.05,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: on ? theme.neon : const Color(0xFF2A211C),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: Colors.black),
-          boxShadow: null,
-        ),
-        child: Text(label, style: theme.display(deckW * 0.035, color: on ? theme.ink : theme.paper)),
-      );
 }
 
 double _lerp(double a, double b, double t) => a + (b - a) * t;
