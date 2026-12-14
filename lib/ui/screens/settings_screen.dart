@@ -7,10 +7,12 @@ import 'package:provider/provider.dart';
 
 import '../../services/crash_log.dart';
 import '../../services/library_service.dart';
+import '../../services/taskbar_service.dart';
 import '../../services/update_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import 'metadata_screen.dart';
+import 'taskbar_settings.dart';
 
 /// Réglages : version, jeton GitHub (dépôt privé), mise à jour et infos des morceaux.
 class SettingsScreen extends StatefulWidget {
@@ -41,6 +43,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     context.read<UpdateService>().lastWindowsUpdateError().then((err) {
       if (mounted && err != null) setState(() => _status = err);
     });
+    if (Platform.isWindows) {
+      final tb = context.read<TaskbarService>();
+      tb.refresh();
+      tb.detectFluentFlyout();
+    }
     CrashLog.read().then((c) {
       if (mounted) setState(() => _crash = c);
     });
@@ -203,6 +210,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
               ),
+              if (Platform.isWindows) ...[
+                const SizedBox(height: 14),
+                TaskbarSettingsCard(decoration: card),
+              ],
               if (_crash != null) ...[
                 const SizedBox(height: 14),
                 Container(

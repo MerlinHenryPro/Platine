@@ -4,3 +4,5 @@ build/
 .flutter-plugins-dependencies
 *.iml
 .idea/
+companion/windows/PlatineBarre/bin/
+companion/windows/PlatineBarre/obj/

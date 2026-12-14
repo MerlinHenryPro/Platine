@@ -334,7 +334,9 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
 
 /// Démarre le service audio adapté à la plateforme.
 Future<PlatineAudioHandler> initAudio() async {
-  if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+  // Windows : audio_service_win expose Platine aux contrôles média de Windows (SMTC) :
+  // touches multimédia, panneau du volume, et le widget de barre des tâches (Platine Barre).
+  if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows) {
     return AudioService.init(
       builder: PlatineAudioHandler.new,
       config: const AudioServiceConfig(
@@ -345,7 +347,6 @@ Future<PlatineAudioHandler> initAudio() async {
       ),
     );
   }
-  // Windows / Linux : pas de service système dans audio_service.
-  // Les contrôles Windows (SMTC, barre des tâches) arrivent en phase 2.
+  // Linux : pas de service système.
   return PlatineAudioHandler();
 }

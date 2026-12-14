@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
@@ -11,12 +12,15 @@ import 'services/audio_handler.dart';
 import 'services/crash_log.dart';
 import 'services/library_service.dart';
 import 'services/sync_service.dart';
+import 'services/taskbar_service.dart';
+import 'services/home_widget_service.dart';
 import 'services/update_service.dart';
 import 'services/youtube_service.dart';
 import 'theme/platine_theme.dart';
 import 'ui/screens/settings_screen.dart';
 import 'ui/screens/shelf_screen.dart';
 import 'ui/screens/sync_screen.dart';
+import 'ui/screens/taskbar_settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,6 +41,11 @@ Future<void> main() async {
   // Synchro PC/mobile : serveur local + découverte des autres appareils.
   final sync = SyncService(library: library, audio: audio);
   await sync.init();
+  // Windows : widget de barre des tâches (programme d'arrière-plan « Platine Barre »).
+  final taskbar = TaskbarService();
+  unawaited(taskbar.init());
+  // Android : widget d'écran d'accueil.
+  HomeWidgetService(audio).start();
 
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
@@ -49,6 +58,7 @@ Future<void> main() async {
       Provider<PlatineAudioHandler>.value(value: audio),
       ChangeNotifierProvider<LibraryService>.value(value: library),
       ChangeNotifierProvider<SyncService>.value(value: sync),
+      ChangeNotifierProvider<TaskbarService>.value(value: taskbar),
       Provider<UpdateService>(create: (_) => UpdateService()),
       Provider<YoutubeService>(create: (_) => YoutubeService(), dispose: (_, yt) => yt.dispose()),
     ],
@@ -84,7 +94,7 @@ class PlatineApp extends StatelessWidget {
       title: 'Platine',
       debugShowCheckedModeBanner: false,
       theme: theme.toMaterial(),
-      home: const SyncNotices(child: UpdateChecker(child: ShelfScreen())),
+      home: const SyncNotices(child: UpdateChecker(child: FluentFlyoutPrompt(child: ShelfScreen()))),
     );
   }
 }
