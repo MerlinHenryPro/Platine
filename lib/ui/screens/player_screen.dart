@@ -31,12 +31,17 @@ const double scratchSecondsPerTurn = 4.0;
 /// Écran de lecture : la platine (en haut ou à gauche) et
 /// l'interface classique (en bas ou à droite).
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key});
+  /// Forcer la cassette (true) ou le vinyle (false) ; null = automatique.
+  final bool? cassette;
+  const PlayerScreen({super.key, this.cassette});
 
-  static Route<void> route() => PageRouteBuilder(
+  /// [fade] : apparition en fondu (après l'animation de la cassette sortie du rack).
+  static Route<void> route({bool? cassette, bool fade = false}) => PageRouteBuilder(
     transitionDuration: const Duration(milliseconds: 400),
-    pageBuilder: (_, _, _) => const PlayerScreen(),
-    transitionsBuilder: (_, a, _, child) => SlideTransition(
+    pageBuilder: (_, _, _) => PlayerScreen(cassette: cassette),
+    transitionsBuilder: (_, a, _, child) => fade
+        ? FadeTransition(opacity: a, child: child)
+        : SlideTransition(
       position: Tween(
         begin: const Offset(0, 1),
         end: Offset.zero,
@@ -51,7 +56,7 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen> {
   /// null = automatique : cassette pour les morceaux hors album, vinyle sinon.
-  bool? _cassetteForced;
+  late bool? _cassetteForced = widget.cassette;
 
   @override
   Widget build(BuildContext context) {

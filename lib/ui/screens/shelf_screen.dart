@@ -7,7 +7,9 @@ import '../../services/audio_handler.dart';
 import '../../services/library_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
+import '../widgets/alpha_index.dart';
 import '../widgets/cassette.dart';
+import '../widgets/cassette_rack.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/shelf_row.dart';
@@ -176,65 +178,28 @@ class _TracksTab extends StatelessWidget {
     final lib = context.watch<LibraryService>();
     final audio = context.read<PlatineAudioHandler>();
     final tracks = sortTracks(lib, 'tracks', lib.tracks);
-    final width = MediaQuery.sizeOf(context).width;
-    final cols = width < 500 ? 2 : (width / 190).floor().clamp(3, 10);
-    final cassetteW = (width - 24 - (cols - 1) * 12) / cols;
-    return CustomScrollView(
-      slivers: [
-        SliverToBoxAdapter(
-          child: SortBar(
-            tab: 'tracks',
-            def: 'title',
-            count: _plural(tracks.length, 'titre'),
-            options: trackSortLabels,
-            action: TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: theme.neon),
-              onPressed: () => audio.playShuffled(tracks, label: 'Tous les titres'),
-              icon: const Icon(Icons.shuffle_rounded),
-              label: const Text('Lecture aléatoire'),
-            ),
+    final sortKey = SortSpec.of(lib, 'tracks', 'title').key;
+    return Column(
+      children: [
+        SortBar(
+          tab: 'tracks',
+          def: 'title',
+          count: _plural(tracks.length, 'titre'),
+          options: trackSortLabels,
+          alpha: true,
+          action: TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: theme.neon),
+            onPressed: () => audio.playShuffled(tracks, label: 'Tous les titres'),
+            icon: const Icon(Icons.shuffle_rounded),
+            label: const Text('Lecture aléatoire'),
           ),
         ),
-        // Les titres en cassettes, la pochette collée sur l'étiquette.
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 110),
-          sliver: SliverGrid.builder(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: cols,
-              mainAxisSpacing: 14,
-              crossAxisSpacing: 12,
-              childAspectRatio: 1 / 0.63,
-            ),
-            itemCount: tracks.length,
-            itemBuilder: (context, i) {
-              final t = tracks[i];
-              return GestureDetector(
-                onTap: () => audio.playTracks(tracks, startIndex: i, label: 'Tous les titres'),
-                onLongPress: () => showTrackActions(context, t),
-                onSecondaryTap: () => showTrackActions(context, t), // clic droit (PC)
-                child: Stack(
-                  children: [
-                    CassetteTape(
-                      title: t.title,
-                      artist: t.artist,
-                      coverPath: t.coverPath,
-                      theme: theme,
-                      width: cassetteW,
-                    ),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Options',
-                        icon: Icon(Icons.more_vert_rounded, size: 20, color: theme.ink.withValues(alpha: 0.7)),
-                        onPressed: () => showTrackActions(context, t),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
+        // Les titres en tranches de cassettes, rangées dans le rack.
+        Expanded(
+          child: CassetteRack(
+            tracks: tracks,
+            label: 'Tous les titres',
+            alphaName: alphaIndexEnabled(lib) ? trackAlphaName(sortKey) : null,
           ),
         ),
       ],
@@ -242,46 +207,88 @@ class _TracksTab extends StatelessWidget {
   }
 }
 
-class _AlbumsTab extends StatelessWidget {
+class _AlbumsTab extends StatefulWidget {
   const _AlbumsTab();
+
+  @override
+  State<_AlbumsTab> createState() => _AlbumsTabState();
+}
+
+class _AlbumsTabState extends State<_AlbumsTab> {
+  final _scroll = ScrollController();
+  final _firstRow = GlobalKey();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.read<PlatineTheme>();
     final lib = context.watch<LibraryService>();
-    final albums = SortSpec.of(lib, 'albums', 'artist').apply<Sleeve>(lib.albums, albumSortKeys);
+    final sort = SortSpec.of(lib, 'albums', 'artist');
+    final albums = sort.apply<Sleeve>(lib.albums, albumSortKeys);
     final cassettes = lib.cassettes;
-    final (size, per) = shelfLayout(MediaQuery.sizeOf(context).width);
-    return CustomScrollView(
-      slivers: [
-        SliverToBoxAdapter(
-          child: SortBar(
-            tab: 'albums',
-            def: 'artist',
-            count: [
-              _plural(albums.length, 'album'),
-              if (cassettes.isNotEmpty) _plural(cassettes.length, 'single'),
-            ].join(' · '),
-            options: albumSortLabels,
-          ),
+    final String? Function(Sleeve)? alphaName = switch (sort.key) {
+      'title' => (s) => s.title,
+      'artist' => (s) => s.subtitle,
+      _ => null,
+    };
+    final positions = alphaIndexEnabled(lib) && alphaName != null ? alphaPositions<Sleeve>(albums, alphaName) : null;
+    // L'index alphabétique prend une colonne à droite.
+    final indexW = (positions?.length ?? 0) >= 2 ? alphaIndexWidth : 0.0;
+    final (size, per) = shelfLayout(MediaQuery.sizeOf(context).width - indexW);
+    return Column(
+      children: [
+        SortBar(
+          tab: 'albums',
+          def: 'artist',
+          alpha: true,
+          count: [
+            _plural(albums.length, 'album'),
+            if (cassettes.isNotEmpty) _plural(cassettes.length, 'single'),
+          ].join(' · '),
+          options: albumSortLabels,
         ),
-        SliverList.builder(
-          itemCount: (albums.length / per).ceil(),
-          itemBuilder: (context, row) =>
-              ShelfRow(theme: theme, sleeves: albums.skip(row * per).take(per).toList(), sleeveSize: size),
-        ),
-        if (cassettes.isNotEmpty) ...[
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-              child: Sticker('Singles', theme: theme),
+        Expanded(
+          child: AlphaScroll(
+            positions: positions,
+            onJump: (i) {
+              // Toutes les planches ont la même hauteur : celle de la première.
+              final rowH = _firstRow.currentContext?.size?.height;
+              if (rowH == null || !_scroll.hasClients) return;
+              _scroll.jumpTo(((i ~/ per) * rowH).clamp(0.0, _scroll.position.maxScrollExtent));
+            },
+            child: CustomScrollView(
+              controller: _scroll,
+              slivers: [
+                SliverList.builder(
+                  itemCount: (albums.length / per).ceil(),
+                  itemBuilder: (context, row) => ShelfRow(
+                    key: row == 0 ? _firstRow : null,
+                    theme: theme,
+                    sleeves: albums.skip(row * per).take(per).toList(),
+                    sleeveSize: size,
+                  ),
+                ),
+                if (cassettes.isNotEmpty) ...[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+                      child: Sticker('Singles', theme: theme),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: _CassetteBox(theme: theme, tracks: cassettes),
+                  ),
+                ],
+                const SliverToBoxAdapter(child: SizedBox(height: 120)),
+              ],
             ),
           ),
-          SliverToBoxAdapter(
-            child: _CassetteBox(theme: theme, tracks: cassettes),
-          ),
-        ],
-        const SliverToBoxAdapter(child: SizedBox(height: 120)),
+        ),
       ],
     );
   }
@@ -303,45 +310,52 @@ class _ArtistsTab extends StatelessWidget {
       'count': (a) => groups[a]!.length,
       'albums': (a) => albumCount[a]!,
     });
-    return ListPanel(
-      child: ListView.builder(
-        padding: const EdgeInsets.only(bottom: 90),
-        itemCount: names.length + 1,
-        itemBuilder: (context, i) {
-          if (i == 0) {
-            return SortBar(
-              tab: 'artists',
-              def: 'name',
-              count: _plural(names.length, 'artiste'),
-              options: const {'name': 'Nom', 'count': 'Nombre de titres', 'albums': 'Nombre d\'albums'},
-            );
-          }
-          final a = names[i - 1];
-          final tracks = groups[a]!;
-          final cover = tracks.map((t) => t.coverPath).whereType<String>().firstOrNull;
-          return RowBackdrop(
-            child: GestureDetector(
-              onSecondaryTap: () => showListActions(context, lib.tracksOfArtist(a), label: a), // clic droit (PC)
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-                leading: ClipOval(
-                  child: CoverArt(path: cover, title: a, theme: theme, size: 46),
-                ),
-                title: Text(a, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
-                subtitle: Text(
-                  [
-                    if (albumCount[a]! > 0) _plural(albumCount[a]!, 'album'),
-                    _plural(tracks.length, 'titre'),
-                  ].join(' · '),
-                  style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
-                ),
-                onTap: () => Navigator.of(context).push(ArtistScreen.route(a)),
-                onLongPress: () => showListActions(context, lib.tracksOfArtist(a), label: a),
-              ),
+    final sortKey = SortSpec.of(lib, 'artists', 'name').key;
+    return Column(
+      children: [
+        SortBar(
+          tab: 'artists',
+          def: 'name',
+          count: _plural(names.length, 'artiste'),
+          alpha: true,
+          options: const {'name': 'Nom', 'count': 'Nombre de titres', 'albums': 'Nombre d\'albums'},
+        ),
+        Expanded(
+          child: ListPanel(
+            child: AlphaListView(
+              itemCount: names.length,
+              itemExtent: 72,
+              positions: alphaIndexEnabled(lib) && sortKey == 'name' ? alphaPositions<String>(names, (a) => a) : null,
+              itemBuilder: (context, i) {
+                final a = names[i];
+                final tracks = groups[a]!;
+                final cover = tracks.map((t) => t.coverPath).whereType<String>().firstOrNull;
+                return RowBackdrop(
+                  child: GestureDetector(
+                    onSecondaryTap: () => showListActions(context, lib.tracksOfArtist(a), label: a), // clic droit (PC)
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                      leading: ClipOval(
+                        child: CoverArt(path: cover, title: a, theme: theme, size: 46),
+                      ),
+                      title: Text(a, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.body(17)),
+                      subtitle: Text(
+                        [
+                          if (albumCount[a]! > 0) _plural(albumCount[a]!, 'album'),
+                          _plural(tracks.length, 'titre'),
+                        ].join(' · '),
+                        style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                      ),
+                      onTap: () => Navigator.of(context).push(ArtistScreen.route(a)),
+                      onLongPress: () => showListActions(context, lib.tracksOfArtist(a), label: a),
+                    ),
+                  ),
+                );
+              },
             ),
-          );
-        },
-      ),
+          ),
+        ),
+      ],
     );
   }
 }
