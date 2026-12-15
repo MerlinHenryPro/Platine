@@ -5,6 +5,7 @@ import '../../models/sleeve.dart';
 import '../../models/track.dart';
 import '../../services/library_service.dart';
 import '../../theme/platine_theme.dart';
+import 'alpha_index.dart';
 
 String normSort(String? s) => (s ?? '').toLowerCase().trim();
 
@@ -34,7 +35,17 @@ class SortBar extends StatelessWidget {
   final Map<String, String> options; // clé → libellé
   final String def;
   final Widget? action;
-  const SortBar({required this.tab, required this.count, required this.options, required this.def, this.action});
+
+  /// Proposer d'afficher / masquer l'index alphabétique.
+  final bool alpha;
+  const SortBar({
+    required this.tab,
+    required this.count,
+    required this.options,
+    required this.def,
+    this.action,
+    this.alpha = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -61,6 +72,8 @@ class SortBar extends StatelessWidget {
             onSelected: (k) async {
               if (k == '_desc') {
                 await lib.setPref('desc.$tab', !sort.desc);
+              } else if (k == '_alpha') {
+                await lib.setPref('alphaIndex', !alphaIndexEnabled(lib));
               } else {
                 await lib.setPref('sort.$tab', k);
               }
@@ -70,6 +83,12 @@ class SortBar extends StatelessWidget {
                 CheckedPopupMenuItem(value: e.key, checked: sort.key == e.key, child: Text(e.value)),
               const PopupMenuDivider(),
               CheckedPopupMenuItem(value: '_desc', checked: sort.desc, child: const Text('Ordre décroissant')),
+              if (alpha)
+                CheckedPopupMenuItem(
+                  value: '_alpha',
+                  checked: alphaIndexEnabled(lib),
+                  child: const Text('Défilement alphabétique (A-Z)'),
+                ),
             ],
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -150,4 +169,15 @@ final Map<String, Comparable<Object?> Function(Sleeve)> albumSortKeys = {
   'count': (s) => s.tracks.length,
   'duration': (s) => s.duration.inMilliseconds,
   'genre': (s) => '${normSort(_albumGenre(s))}\u0000${normSort(s.subtitle)}',
+};
+
+/// Nom servant à l'index alphabétique pour le tri [key] (null : tri non alphabétique).
+String? Function(Track)? trackAlphaName(String key) => switch (key) {
+  'title' => (t) => t.title,
+  'artist' => (t) => t.artist,
+  'album' => (t) => t.album,
+  'albumArtist' => (t) => t.albumArtistOrArtist,
+  'genre' => (t) => t.genre,
+  'file' => (t) => t.path.split(RegExp(r'[/\\]')).last,
+  _ => null,
 };

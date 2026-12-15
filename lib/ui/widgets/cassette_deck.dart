@@ -7,6 +7,8 @@ import 'package:provider/provider.dart';
 
 import '../../services/audio_handler.dart';
 import '../../theme/platine_theme.dart';
+import '../../services/cover_colors.dart';
+import 'cassette.dart';
 import 'cover_art.dart';
 import 'scrubber.dart';
 
@@ -151,15 +153,20 @@ class _CassetteDeckState extends State<CassetteDeck> with SingleTickerProviderSt
                       child: Stack(
                         children: [
                           RepaintBoundary(
-                            child: CustomPaint(
-                              size: Size(_width, _width * 0.63),
-                              painter: _CassettePainter(
-                                theme: theme,
-                                title: track?.title ?? 'Pas de cassette',
-                                artist: track?.artist ?? '',
-                                progress: progress,
-                                reelAngle: _reelAngle,
-                                coverSpace: track?.coverPath != null ? _width * 0.63 * 0.24 : 0,
+                            child: CoverColorBuilder(
+                              path: track?.coverPath,
+                              builder: (context, dominant) => CustomPaint(
+                                size: Size(_width, _width * 0.63),
+                                painter: _CassettePainter(
+                                  shell: shellColor(dominant, track?.title ?? ''),
+                                  label: dominant == null ? null : Color.lerp(dominant, Colors.black, 0.3),
+                                  theme: theme,
+                                  title: track?.title ?? 'Pas de cassette',
+                                  artist: track?.artist ?? '',
+                                  progress: progress,
+                                  reelAngle: _reelAngle,
+                                  coverSpace: track?.coverPath != null ? _width * 0.63 * 0.24 : 0,
+                                ),
                               ),
                             ),
                           ),
@@ -229,12 +236,16 @@ class _CassetteDeckState extends State<CassetteDeck> with SingleTickerProviderSt
 
 class _CassettePainter extends CustomPainter {
   final PlatineTheme theme;
+  final Color shell; // boîtier : couleur dominante de la pochette
+  final Color? label; // étiquette teintée (null : papier crème)
   final String title;
   final String artist;
   final double progress;
   final double reelAngle;
   final double coverSpace; // place laissée à droite de l'étiquette pour la pochette
   _CassettePainter({
+    required this.shell,
+    this.label,
     this.coverSpace = 0,
     required this.theme,
     required this.title,
@@ -246,11 +257,11 @@ class _CassettePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width, h = size.height;
-    final shell = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(w * 0.035));
+    final body = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(w * 0.035));
     // Boîtier
-    canvas.drawRRect(shell, Paint()..color = const Color(0xFF2B2522));
+    canvas.drawRRect(body, Paint()..color = shell);
     canvas.drawRRect(
-      shell.deflate(1),
+      body.deflate(1),
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2
@@ -267,9 +278,10 @@ class _CassettePainter extends CustomPainter {
     }
     // Étiquette
     final label = Rect.fromLTWH(w * 0.07, h * 0.08, w * 0.86, h * 0.6);
+    final tinted = this.label != null;
     canvas.drawRRect(
       RRect.fromRectAndRadius(label, Radius.circular(w * 0.015)),
-      Paint()..color = const Color(0xFFF1E6D2),
+      Paint()..color = this.label ?? const Color(0xFFF1E6D2),
     );
     canvas.drawRect(
       Rect.fromLTWH(label.left, label.top + h * 0.13, label.width, h * 0.012),
@@ -280,14 +292,14 @@ class _CassettePainter extends CustomPainter {
       title,
       Offset(label.left + w * 0.03, label.top + h * 0.03),
       label.width - w * 0.06 - coverSpace,
-      theme.display(w * 0.06, color: const Color(0xFF2A201B)),
+      theme.display(w * 0.06, color: tinted ? const Color(0xFFF8F1E6) : const Color(0xFF2A201B)),
     );
     _text(
       canvas,
       artist,
       Offset(label.left + w * 0.03, label.top + h * 0.17),
       label.width - w * 0.06 - coverSpace,
-      theme.body(w * 0.045, color: const Color(0xFF5A4A40)),
+      theme.body(w * 0.045, color: tinted ? const Color(0xDDF8F1E6) : const Color(0xFF5A4A40)),
     );
 
     // Fenêtre des bobines
@@ -361,5 +373,11 @@ class _CassettePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CassettePainter old) =>
-      old.progress != progress || old.reelAngle != reelAngle || old.title != title || old.artist != artist || old.coverSpace != coverSpace;
+      old.shell != shell ||
+      old.label != label ||
+      old.progress != progress ||
+      old.reelAngle != reelAngle ||
+      old.title != title ||
+      old.artist != artist ||
+      old.coverSpace != coverSpace;
 }

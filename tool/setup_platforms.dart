@@ -402,7 +402,7 @@ void _androidWidget(File manifest, String pkg) {
     android:minWidth="250dp"
     android:minHeight="100dp"
     android:minResizeWidth="180dp"
-    android:minResizeHeight="70dp"
+    android:minResizeHeight="40dp"
     android:targetCellWidth="4"
     android:targetCellHeight="2"
     android:updatePeriodMillis="0"
@@ -412,96 +412,110 @@ void _androidWidget(File manifest, String pkg) {
     android:widgetCategory="home_screen|keyguard" />
 ''');
 
+  // Grand format : pochette à gauche, titre, progression et boutons en dessous.
+  // La pochette floutée sert de fond (les deux formats partagent les mêmes identifiants).
   write('layout/platine_widget.xml', '''<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/platine_widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/platine_widget_bg"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:padding="12dp">
-
-    <ImageView
-        android:id="@+id/platine_widget_cover"
-        android:layout_width="76dp"
-        android:layout_height="76dp"
-        android:scaleType="centerCrop"
-        android:src="@drawable/platine_widget_cover" />
-
+    android:background="@drawable/platine_widget_bg">
+$_widgetBackdrop
     <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="14dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="12dp">
 
-        <TextView
-            android:id="@+id/platine_widget_title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:fontFamily="sans-serif-medium"
-            android:singleLine="true"
-            android:text="Platine"
-            android:textColor="#F3E9DC"
-            android:textSize="15sp" />
-
-        <TextView
-            android:id="@+id/platine_widget_artist"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:singleLine="true"
-            android:text="Rien en lecture"
-            android:textColor="#D8C3A0"
-            android:textSize="13sp" />
-
-        <ProgressBar
-            android:id="@+id/platine_widget_progress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="4dp"
-            android:layout_marginTop="8dp"
-            android:max="1000"
-            android:progress="0"
-            android:progressDrawable="@drawable/platine_widget_progress" />
+        <ImageView
+            android:id="@+id/platine_widget_cover"
+            android:layout_width="76dp"
+            android:layout_height="76dp"
+            android:scaleType="centerCrop"
+            android:src="@drawable/platine_widget_cover" />
 
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:gravity="center"
-            android:orientation="horizontal">
+            android:layout_marginStart="14dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+$_widgetTexts
+            <ProgressBar
+                android:id="@+id/platine_widget_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="4dp"
+                android:layout_marginTop="8dp"
+                android:max="1000"
+                android:progress="0"
+                android:progressDrawable="@drawable/platine_widget_progress" />
 
-            <ImageButton
-                android:id="@+id/platine_widget_prev"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="@android:color/transparent"
-                android:contentDescription="Précédent"
-                android:src="@drawable/platine_ic_prev" />
-
-            <ImageButton
-                android:id="@+id/platine_widget_play"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_marginStart="14dp"
-                android:layout_marginEnd="14dp"
-                android:background="@drawable/platine_widget_play_bg"
-                android:contentDescription="Lecture"
-                android:src="@drawable/platine_ic_play" />
-
-            <ImageButton
-                android:id="@+id/platine_widget_next"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="@android:color/transparent"
-                android:contentDescription="Suivant"
-                android:src="@drawable/platine_ic_next" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+${_widgetButtons(40, 44, 14)}
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>
+''');
+
+  // Format fin (une rangée) : les boutons passent à droite, la progression
+  // devient un liseré tout en bas du widget.
+  write('layout/platine_widget_slim.xml', '''<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/platine_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/platine_widget_bg">
+$_widgetBackdrop
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="6dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="8dp">
+
+        <ImageView
+            android:id="@+id/platine_widget_cover"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:scaleType="centerCrop"
+            android:src="@drawable/platine_widget_cover" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+$_widgetTexts
+        </LinearLayout>
+${_widgetButtons(36, 40, 2)}
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/platine_widget_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_gravity="bottom"
+        android:layout_marginStart="14dp"
+        android:layout_marginEnd="14dp"
+        android:layout_marginBottom="3dp"
+        android:max="1000"
+        android:progress="0"
+        android:progressDrawable="@drawable/platine_widget_progress" />
+</FrameLayout>
 ''');
 
   write('drawable/platine_widget_bg.xml', '''<?xml version="1.0" encoding="utf-8"?>
@@ -509,6 +523,13 @@ void _androidWidget(File manifest, String pkg) {
     <gradient android:angle="270" android:startColor="#F22A201B" android:endColor="#F21C1512" />
     <corners android:radius="24dp" />
     <stroke android:width="1dp" android:color="#664A3B32" />
+</shape>
+''');
+  // Forme arrondie qui découpe la pochette floutée du fond (Android 12+).
+  write('drawable/platine_widget_mask.xml', '''<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#00000000" />
+    <corners android:radius="24dp" />
 </shape>
 ''');
   write('drawable/platine_widget_play_bg.xml', '''<?xml version="1.0" encoding="utf-8"?>
@@ -566,6 +587,73 @@ void _androidWidget(File manifest, String pkg) {
   }
 }
 
+/// Fond du widget : la pochette floutée (couleurs seulement) sous un voile sombre.
+const _widgetBackdrop = '''
+    <ImageView
+        android:id="@+id/platine_widget_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/platine_widget_mask"
+        android:clipToOutline="true"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+''';
+
+const _widgetTexts = '''
+            <TextView
+                android:id="@+id/platine_widget_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:shadowColor="#99000000"
+                android:shadowRadius="3"
+                android:singleLine="true"
+                android:text="Platine"
+                android:textColor="#F3E9DC"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/platine_widget_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:shadowColor="#99000000"
+                android:shadowRadius="3"
+                android:singleLine="true"
+                android:text="Rien en lecture"
+                android:textColor="#E6D5BC"
+                android:textSize="13sp" />
+''';
+
+String _widgetButtons(int small, int big, int gap) => '''
+            <ImageButton
+                android:id="@+id/platine_widget_prev"
+                android:layout_width="${small}dp"
+                android:layout_height="${small}dp"
+                android:background="@android:color/transparent"
+                android:contentDescription="Précédent"
+                android:src="@drawable/platine_ic_prev" />
+
+            <ImageButton
+                android:id="@+id/platine_widget_play"
+                android:layout_width="${big}dp"
+                android:layout_height="${big}dp"
+                android:layout_marginStart="${gap}dp"
+                android:layout_marginEnd="${gap}dp"
+                android:background="@drawable/platine_widget_play_bg"
+                android:contentDescription="Lecture"
+                android:src="@drawable/platine_ic_play" />
+
+            <ImageButton
+                android:id="@+id/platine_widget_next"
+                android:layout_width="${small}dp"
+                android:layout_height="${small}dp"
+                android:background="@android:color/transparent"
+                android:contentDescription="Suivant"
+                android:src="@drawable/platine_ic_next" />
+''';
+
 /// Le widget natif (AppWidgetProvider). Les boutons passent par le canal « platine/widget »
 /// tant que Platine tourne ; sinon, un appui ouvre l'appli.
 const _widgetKotlin = r'''package __PKG__
@@ -583,6 +671,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
+import android.os.Bundle
+import android.util.SizeF
 import android.widget.RemoteViews
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -599,6 +690,11 @@ class PlatineWidget : AppWidgetProvider() {
 
         private var coverPath: String? = null
         private var coverBitmap: Bitmap? = null
+        private var backdropPath: String? = null
+        private var backdropBitmap: Bitmap? = null
+
+        /** En dessous de cette hauteur (dp), le format fin : boutons à droite. */
+        private const val SLIM_MAX_HEIGHT = 100
 
         fun save(context: Context, data: Map<String, Any?>) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -618,16 +714,31 @@ class PlatineWidget : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, PlatineWidget::class.java))
             if (ids.isEmpty()) return
-            val views = build(context)
-            for (id in ids) manager.updateAppWidget(id, views)
+            for (id in ids) manager.updateAppWidget(id, views(context, manager, id))
         }
 
-        private fun build(context: Context): RemoteViews {
+        /**
+         * Android 12+ : les deux formats, le lanceur choisit selon la taille réelle.
+         * Avant : on lit la hauteur actuelle du widget.
+         */
+        fun views(context: Context, manager: AppWidgetManager, id: Int): RemoteViews {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                return RemoteViews(mapOf(
+                    SizeF(110f, 40f) to build(context, R.layout.platine_widget_slim),
+                    SizeF(110f, SLIM_MAX_HEIGHT.toFloat()) to build(context, R.layout.platine_widget),
+                ))
+            }
+            val options: Bundle = manager.getAppWidgetOptions(id)
+            val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
+            return build(context, if (height in 1 until SLIM_MAX_HEIGHT) R.layout.platine_widget_slim else R.layout.platine_widget)
+        }
+
+        private fun build(context: Context, layout: Int): RemoteViews {
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val alive = channel != null
             val hasItem = p.getBoolean("hasItem", false)
             val playing = alive && p.getBoolean("playing", false)
-            val views = RemoteViews(context.packageName, R.layout.platine_widget)
+            val views = RemoteViews(context.packageName, layout)
 
             val title = p.getString("title", "") ?: ""
             val artist = p.getString("artist", "") ?: ""
@@ -635,9 +746,13 @@ class PlatineWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.platine_widget_artist,
                 if (hasItem) artist.ifEmpty { "Artiste inconnu" } else "Touchez pour choisir un disque")
 
-            val cover = loadCover(p.getString("cover", null))
+            val coverFile = p.getString("cover", null)
+            val cover = loadCover(coverFile)
             if (cover != null) views.setImageViewBitmap(R.id.platine_widget_cover, cover)
             else views.setImageViewResource(R.id.platine_widget_cover, R.drawable.platine_widget_cover)
+            val backdrop = if (cover != null) loadBackdrop(coverFile) else null
+            if (backdrop != null) views.setImageViewBitmap(R.id.platine_widget_bg, backdrop)
+            else views.setImageViewResource(R.id.platine_widget_bg, android.R.color.transparent)
 
             val duration = p.getLong("duration", 0L)
             var position = p.getLong("position", 0L)
@@ -713,11 +828,44 @@ class PlatineWidget : AppWidgetProvider() {
                 null
             }
         }
+
+        /**
+         * Fond : le centre de la pochette, réduit à quelques pixels puis agrandi
+         * (flou, il n'en reste que les couleurs) et assombri pour lire le texte.
+         */
+        private fun loadBackdrop(path: String?): Bitmap? {
+            if (path == null) return null
+            if (path == backdropPath && backdropBitmap != null) return backdropBitmap
+            return try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 64 && bounds.outHeight / (sample * 2) >= 64) sample *= 2
+                val raw = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?: return null
+                // Zoom : on ne garde que le centre (60 %).
+                val side = (minOf(raw.width, raw.height) * 0.6f).toInt().coerceAtLeast(1)
+                val center = Bitmap.createBitmap(raw, (raw.width - side) / 2, (raw.height - side) / 2, side, side)
+                val tiny = Bitmap.createScaledBitmap(center, 6, 6, true)
+                val soft = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(tiny, 24, 24, true), 160, 160, true)
+                val out = soft.copy(Bitmap.Config.ARGB_8888, true)
+                Canvas(out).drawColor(0x8C140E0B.toInt())
+                backdropPath = path
+                backdropBitmap = out
+                out
+            } catch (_: Throwable) {
+                null
+            }
+        }
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        val views = build(context)
-        for (id in ids) manager.updateAppWidget(id, views)
+        for (id in ids) manager.updateAppWidget(id, views(context, manager, id))
+    }
+
+    /** Widget redimensionné : on change de format si besoin. */
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+        manager.updateAppWidget(id, views(context, manager, id))
     }
 
     override fun onReceive(context: Context, intent: Intent) {
