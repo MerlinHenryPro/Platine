@@ -14,6 +14,7 @@ import 'services/library_service.dart';
 import 'services/sync_service.dart';
 import 'services/taskbar_service.dart';
 import 'services/home_widget_service.dart';
+import 'services/import_service.dart';
 import 'services/update_service.dart';
 import 'services/youtube_service.dart';
 import 'theme/platine_theme.dart';
@@ -46,6 +47,9 @@ Future<void> main() async {
   unawaited(taskbar.init());
   // Android : widget d'écran d'accueil.
   HomeWidgetService(audio).start();
+  // Connexion YouTube/Spotify et import de playlists (continue en arrière-plan).
+  final youtube = YoutubeService();
+  final importer = ImportService(youtube: youtube, library: library);
 
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
@@ -60,7 +64,8 @@ Future<void> main() async {
       ChangeNotifierProvider<SyncService>.value(value: sync),
       ChangeNotifierProvider<TaskbarService>.value(value: taskbar),
       Provider<UpdateService>(create: (_) => UpdateService()),
-      Provider<YoutubeService>(create: (_) => YoutubeService(), dispose: (_, yt) => yt.dispose()),
+      Provider<YoutubeService>.value(value: youtube),
+      ChangeNotifierProvider<ImportService>.value(value: importer),
     ],
     child: PlatineApp(theme: theme),
   ));

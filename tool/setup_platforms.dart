@@ -208,12 +208,15 @@ class MainActivity : AudioServiceActivity() {
                         val dir = File(call.argument<String>("dir")!!).apply { mkdirs() }
                         // YouTube refuse régulièrement certains « clients » (403, contrôle anti-robot) :
                         // on essaie le choix par défaut de yt-dlp puis plusieurs clients alternatifs.
-                        val clients = listOf<String?>(null, "android_vr", "tv_simply", "web_safari", "ios", "mweb")
+                        // Avec un compte (Premium), YouTube Music peut fournir l'audio 256 kbps : essayé en premier.
+                        val attempts = mutableListOf<Pair<String, String?>>()
+                        if (cookies != null) attempts.add(Pair("https://music.youtube.com/watch?v=" + id, null))
+                        for (c in listOf<String?>(null, "android_vr", "tv_simply", "web_safari", "ios", "mweb")) attempts.add(Pair(url, c))
                         var lastError: Throwable? = null
                         var file: File? = null
-                        for (client in clients) {
+                        for ((target, client) in attempts) {
                             try {
-                                val request = YoutubeDLRequest(url)
+                                val request = YoutubeDLRequest(target)
                                 request.addOption("-f", "bestaudio[ext=m4a]/bestaudio/best")
                                 request.addOption("--no-playlist")
                                 request.addOption("--no-part")
@@ -241,6 +244,24 @@ class MainActivity : AudioServiceActivity() {
                                 err?.message?.lines()?.lastOrNull { it.startsWith("ERROR") } ?: err?.message
                                     ?: "Fichier introuvable après le téléchargement.", null)
                         }
+                    } catch (e: Throwable) {
+                        val msg = e.message?.lines()?.lastOrNull { it.startsWith("ERROR") } ?: e.message
+                        main.post { result.error("YTDLP", msg, null) }
+                    }
+                }.start()
+                // Liste d'une playlist ou des playlists du compte (yt-dlp --flat-playlist -J).
+                "flat" -> Thread {
+                    try {
+                        ensureYtDlp()
+                        ensureFreshYtDlp()
+                        val request = YoutubeDLRequest(call.argument<String>("url")!!)
+                        request.addOption("--flat-playlist")
+                        request.addOption("-J")
+                        request.addOption("--no-warnings")
+                        call.argument<String>("cookies")?.let { request.addOption("--cookies", it) }
+                        val response = YoutubeDL.execute(request, "platine-flat-" + System.nanoTime()) { _, _, _ -> }
+                        val out = response.out
+                        main.post { result.success(out) }
                     } catch (e: Throwable) {
                         val msg = e.message?.lines()?.lastOrNull { it.startsWith("ERROR") } ?: e.message
                         main.post { result.error("YTDLP", msg, null) }
