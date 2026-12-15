@@ -355,8 +355,11 @@ class _VolumeState extends State<_Volume> {
                 }
               },
             ),
+            // Hauteur fixe : sans elle, le curseur prend toute la hauteur disponible
+            // et le mini-lecteur recouvre l'écran (bug de la version PC du 14/12).
             SizedBox(
               width: 110,
+              height: 28,
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(
                   trackHeight: 3,

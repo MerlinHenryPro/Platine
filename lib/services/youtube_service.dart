@@ -9,6 +9,15 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/track.dart';
 
 /// Un résultat de recherche YouTube.
+/// Une playlist du compte YouTube.
+class YtPlaylist {
+  final String id;
+  final String title;
+  final int? count;
+  final String? thumbUrl;
+  const YtPlaylist({required this.id, required this.title, this.count, this.thumbUrl});
+}
+
 class YtResult {
   final String id;
   final String title;
@@ -298,6 +307,21 @@ class YoutubeService {
 
     final sep = Platform.pathSeparator;
     final cookies = await _cookiesPath();
+    // Avec un compte (Premium), YouTube Music peut fournir l'audio 256 kbps : on le tente d'abord.
+    final hosts = [if (cookies != null) 'music.youtube.com', 'www.youtube.com'];
+    Object? lastFailure;
+    for (final host in hosts) {
+      try {
+        return await _runYtDlp(bin, cookies, 'https://$host/watch?v=$id', dir, sep, onProgress);
+      } catch (e) {
+        lastFailure = e;
+      }
+    }
+    throw lastFailure!;
+  }
+
+  Future<String> _runYtDlp(File bin, String? cookies, String url, Directory dir, String sep,
+      void Function(double)? onProgress) async {
     final proc = await Process.start(bin.path, [
       if (cookies != null) ...['--cookies', cookies],
       '-f', 'bestaudio[ext=m4a]/bestaudio',
@@ -306,7 +330,7 @@ class YoutubeService {
       '--progress',
       '-o', '${dir.path}$sep%(id)s.%(ext)s',
       '--print', 'after_move:filepath',
-      'https://www.youtube.com/watch?v=$id',
+      url,
     ]);
 
     final percent = RegExp(r'\[download\]\s+([\d.]+)%');
@@ -347,6 +371,175 @@ class YoutubeService {
     } finally {
       _androidProgress.remove(id);
     }
+  }
+
+  // ---------- Compte YouTube : playlists ----------
+
+  /// PC : récupère la session YouTube du navigateur (yt-dlp --cookies-from-browser)
+  /// et la garde comme cookies.txt, limitée aux cookies YouTube/Google.
+  /// [browser] : firefox, edge, chrome, brave, opera, vivaldi, chromium.
+  Future<void> cookiesFromBrowser(String browser) async {
+    var bin = await _ytDlpBinary();
+    if (!await bin.exists()) bin = await installYtDlp();
+    final tmp = File('${(await _cookiesFile()).path}.all');
+    try {
+      final r = await Process.run(bin.path, [
+        '--cookies-from-browser', browser,
+        '--cookies', tmp.path,
+        '--skip-download', '--flat-playlist', '--no-warnings',
+        'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+      ]);
+      if (!await tmp.exists()) {
+        final err = '${r.stderr}'.trim().split('\n').where((l) => l.startsWith('ERROR')).lastOrNull;
+        throw Exception(err ?? 'Impossible de lire les cookies de $browser.');
+      }
+      final keep = (await tmp.readAsLines()).where((l) {
+        if (l.startsWith('#') || l.trim().isEmpty) return true;
+        final domain = l.split('\t').first.replaceFirst('#HttpOnly_', '');
+        return domain.endsWith('youtube.com') || domain.endsWith('google.com');
+      }).toList();
+      final loggedIn = keep.any((l) {
+        final f = l.split('\t');
+        return f.length > 5 && f[0].contains('youtube.com') && {'SID', '__Secure-3PSID', 'LOGIN_INFO'}.contains(f[5]);
+      });
+      if (!loggedIn) {
+        throw Exception('Aucune session YouTube trouvée dans $browser : connecte-toi à YouTube dans ce navigateur, '
+            'ferme-le, puis réessaie.');
+      }
+      await (await _cookiesFile()).writeAsString('${keep.join('\n')}\n');
+    } finally {
+      if (await tmp.exists()) await tmp.delete();
+    }
+  }
+
+  /// Lance yt-dlp en mode « liste » (--flat-playlist -J) et renvoie son JSON.
+  Future<Map<String, dynamic>> _flat(String url) async {
+    final cookies = await _cookiesPath();
+    String out;
+    if (Platform.isAndroid) {
+      try {
+        out = await _android.invokeMethod<String>('flat', {'url': url, 'cookies': cookies}) ?? '';
+      } on PlatformException catch (e) {
+        throw Exception(e.message ?? e.code);
+      }
+    } else {
+      var bin = await _ytDlpBinary();
+      if (!await bin.exists()) bin = await installYtDlp();
+      final r = await Process.run(
+        bin.path,
+        [if (cookies != null) ...['--cookies', cookies], '--flat-playlist', '-J', '--no-warnings', url],
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
+      if (r.exitCode != 0) {
+        final err = '${r.stderr}'.trim().split('\n').where((l) => l.startsWith('ERROR')).lastOrNull;
+        throw Exception(err ?? 'yt-dlp a échoué (code ${r.exitCode})');
+      }
+      out = '${r.stdout}';
+    }
+    final start = out.indexOf('{');
+    if (start < 0) throw Exception('Réponse vide de yt-dlp.');
+    return jsonDecode(out.substring(start)) as Map<String, dynamic>;
+  }
+
+  /// Playlists du compte connecté (yt-dlp + cookies), plus les titres aimés.
+  Future<List<YtPlaylist>> accountPlaylists() async {
+    if (!await hasCookies()) throw Exception('Connecte-toi d\'abord à YouTube.');
+    final found = <YtPlaylist>[
+      const YtPlaylist(id: 'LM', title: 'Titres aimés (YouTube Music)'),
+      const YtPlaylist(id: 'LL', title: 'Vidéos « J\'aime »'),
+    ];
+    Object? lastError;
+    for (final url in ['https://www.youtube.com/feed/playlists', 'https://www.youtube.com/feed/library']) {
+      try {
+        final j = await _flat(url);
+        for (final e in (j['entries'] as List? ?? []).whereType<Map>()) {
+          final link = '${e['url'] ?? ''}';
+          final id = Uri.tryParse(link)?.queryParameters['list'] ?? '${e['id'] ?? ''}';
+          if (id.isEmpty || id.length < 10 || found.any((p) => p.id == id)) continue;
+          found.add(YtPlaylist(
+            id: id,
+            title: '${e['title'] ?? id}',
+            count: (e['playlist_count'] as num?)?.toInt(),
+            thumbUrl: _thumb(e),
+          ));
+        }
+        if (found.length > 2) break;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (found.length == 2 && lastError != null && '$lastError'.contains('Sign in')) throw lastError;
+    return found;
+  }
+
+  /// Morceaux d'une playlist YouTube (identifiant ou lien). Avec les cookies,
+  /// les playlists privées et « Titres aimés » sont accessibles.
+  Future<({String title, List<YtResult> items})> playlistItems(String idOrUrl) async {
+    final id = PlaylistId.parsePlaylistId(idOrUrl) ?? idOrUrl;
+    Object? ytDlpError;
+    if (_desktop || Platform.isAndroid) {
+      try {
+        final host = id == 'LM' ? 'music.youtube.com' : 'www.youtube.com';
+        final j = await _flat('https://$host/playlist?list=$id');
+        final items = <YtResult>[];
+        for (final e in (j['entries'] as List? ?? []).whereType<Map>()) {
+          final vid = '${e['id'] ?? ''}';
+          if (vid.length != 11) continue;
+          items.add(YtResult(
+            id: vid,
+            title: '${e['title'] ?? vid}',
+            author: '${e['channel'] ?? e['uploader'] ?? ''}'.replaceAll(RegExp(r'\s*-\s*Topic$'), ''),
+            duration: e['duration'] is num ? Duration(seconds: (e['duration'] as num).round()) : null,
+            thumbUrl: _thumb(e) ?? 'https://i.ytimg.com/vi/$vid/hqdefault.jpg',
+          ));
+        }
+        return (title: '${j['title'] ?? 'Playlist YouTube'}', items: items);
+      } catch (e) {
+        ytDlpError = e;
+      }
+    }
+    // Secours (playlists publiques uniquement).
+    try {
+      final pl = await _yt.playlists.get(id);
+      final videos = await _yt.playlists.getVideos(pl.id).toList();
+      return (title: pl.title, items: videos.map(_toResult).toList());
+    } catch (e) {
+      throw Exception(ytDlpError != null ? '$ytDlpError' : '$e');
+    }
+  }
+
+  String? _thumb(Map e) {
+    final t = e['thumbnails'];
+    if (t is List && t.isNotEmpty && t.last is Map) return '${(t.last as Map)['url']}';
+    return null;
+  }
+
+  /// Retrouve sur YouTube le morceau le plus proche (import Spotify/Deezer…).
+  Future<YtResult?> findBest(String title, String artist, {int? durationMs}) async {
+    final list = await _yt.search.search('$artist - $title');
+    final candidates = list.where((v) => !v.isLive).take(8).map(_toResult).toList();
+    if (candidates.isEmpty) return null;
+    final want = durationMs != null && durationMs > 0 ? Duration(milliseconds: durationMs) : null;
+    final a = artist.toLowerCase();
+    double score(YtResult r) {
+      var s = 0.0;
+      final t = r.title.toLowerCase();
+      if (r.author.toLowerCase().contains(a) || a.contains(r.author.toLowerCase())) s += 3;
+      if (t.contains(title.toLowerCase())) s += 2;
+      if (RegExp(r'\b(live|cover|remix|karaok|reaction|8d|sped up|slowed)\b').hasMatch(t) &&
+          !RegExp(r'\b(live|cover|remix|sped up|slowed)\b').hasMatch(title.toLowerCase())) {
+        s -= 4;
+      }
+      if (want != null && r.duration != null) {
+        final diff = (r.duration! - want).inSeconds.abs();
+        s += diff <= 3 ? 4 : diff <= 10 ? 2 : diff <= 30 ? 0 : -3;
+      }
+      return s;
+    }
+
+    candidates.sort((x, y) => score(y).compareTo(score(x)));
+    return candidates.first;
   }
 
   // ---------- Pochette ----------
