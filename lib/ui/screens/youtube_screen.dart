@@ -9,6 +9,7 @@ import '../../services/youtube_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import '../widgets/track_tile.dart' show formatDuration;
+import 'import_screen.dart';
 import 'youtube_login_screen.dart';
 
 /// Le « comptoir d'import » : chercher ou coller un lien YouTube,
@@ -157,6 +158,7 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
                         'logout' => _logout(),
                         'update' => _updateYtDlp(),
                         'cookies' => _importCookies(),
+                        'import' => Navigator.of(context).push(ImportScreen.route()),
                         _ => _clearCookies(),
                       },
                       itemBuilder: (_) => [
@@ -164,6 +166,7 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
                           PopupMenuItem(value: 'login', child: Text('Se connecter à YouTube')),
                           PopupMenuItem(value: 'logout', child: Text('Se déconnecter de YouTube')),
                         ],
+                        const PopupMenuItem(value: 'import', child: Text('Comptes et playlists…')),
                         const PopupMenuItem(value: 'update', child: Text('Mettre à jour yt-dlp')),
                         const PopupMenuItem(value: 'cookies', child: Text('Importer des cookies YouTube…')),
                         const PopupMenuItem(value: 'clear', child: Text('Supprimer les cookies')),

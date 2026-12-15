@@ -24,6 +24,7 @@ import 'sync_screen.dart';
 import 'track_actions.dart';
 import 'track_list_screen.dart';
 import 'track_picker_screen.dart';
+import 'import_screen.dart';
 import 'youtube_screen.dart';
 
 /// Écran principal, organisé en onglets comme Samsung Music :
@@ -142,6 +143,8 @@ class _Header extends StatelessWidget {
                   await lib.pickFolder();
                 case 'youtube':
                   if (context.mounted) await Navigator.of(context).push(YoutubeScreen.route());
+                case 'import':
+                  if (context.mounted) await Navigator.of(context).push(ImportScreen.route());
                 case 'playlist':
                   if (context.mounted) await askPlaylist(context);
               }
@@ -150,6 +153,7 @@ class _Header extends StatelessWidget {
               PopupMenuItem(value: 'files', child: Text('Ajouter des morceaux')),
               PopupMenuItem(value: 'folder', child: Text('Ajouter un dossier')),
               PopupMenuItem(value: 'youtube', child: Text('Télécharger depuis YouTube')),
+              PopupMenuItem(value: 'import', child: Text('Importer des playlists (YouTube, Spotify…)')),
               PopupMenuItem(value: 'playlist', child: Text('Nouvelle playlist')),
             ],
           ),
