@@ -13,9 +13,12 @@ permissions:
 
 # Une compilation à la fois par branche : le numéro de version affiché se calcule
 # à partir de la release précédente, il ne faut pas que deux builds le lisent en même temps.
+# Sur main, un nouveau push annule le build en cours : si plusieurs PR sont fusionnées
+# à la suite, seule la dernière (qui contient toutes les autres) est compilée et publiée.
+# Les builds de test lancés à la main sur une autre branche ne s'annulent pas.
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 env:
   # BUILD_NUMBER (run_number) : interne, toujours croissant, sert à comparer les versions
