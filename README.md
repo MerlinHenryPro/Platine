@@ -1,10 +1,57 @@
-# Platine — premier jet
+# Platine
 
-Lecteur de musique mobile-first (Android, iOS) qui tourne aussi sur PC (Windows).
-On lit sur une **platine vinyle** qu'on peut scratcher (tourner le disque à l'envers recule
-dans le morceau), avec l'interface classique juste à côté. On navigue dans une **boutique de
-disques** : mur de briques, étagères en bois, pochettes pour les albums et playlists, et un
-carton de **cassettes** pour les morceaux hors album.
+**Platine est un projet étudiant** : un lecteur de musique pour Android et Windows (iOS prévu)
+dont l'écran de lecture est une vraie platine vinyle, avec un lecteur classique juste à côté.
+On range sa musique dans une boutique de disques (mur de briques, étagères en bois, pochettes,
+cassettes) et on l'écoute comme sur un tourne-disque.
+
+L'objectif est d'avoir, **à titre personnel**, une alternative gratuite à YouTube Music, Spotify,
+Deezer et aux autres applis de musique payantes : on récupère ses morceaux et ses playlists,
+on les garde sur ses appareils, et on les écoute sans abonnement ni publicité.
+
+## Fonctionnalités
+
+**Lecture**
+- Platine vinyle animée (33 ⅓ tours/min, bras qui avance avec le morceau) qu'on peut scratcher :
+  tourner le disque à l'envers recule dans le morceau, avec retour haptique.
+- Lecteur de cassettes : les bobines tournent, on rembobine en faisant glisser la bande.
+- Lecteur classique : progression, lecture/pause, précédent/suivant, aléatoire, répétition,
+  file d'attente et « à suivre ».
+- Paroles des morceaux (tags du fichier, sinon LRCLIB).
+- Lecture en veille, notification, écran verrouillé et boutons du casque sur Android ;
+  touches média et volet média Windows sur PC.
+
+**Bibliothèque**
+- Import de fichiers ou de dossiers (mp3, flac, m4a, ogg, opus, wav), avec tags et pochettes.
+- Étagères de pochettes pour les albums et playlists, cassettes pour les titres.
+- Onglets Titres, Albums, Artistes, Playlists, Dossiers et Genres, avec tris et index A-Z.
+- Playlists avec emoji : création, ajout de titres, suppression.
+- Recherche dans la bibliothèque.
+- Complétion des infos manquantes (titre, artiste, album, genre, pochette) via MusicBrainz et
+  iTunes, puis écriture dans le fichier.
+
+**Récupérer sa musique**
+- Téléchargement depuis YouTube par recherche ou lien (audio d'origine, avec titre, artiste,
+  album et pochette), avec connexion à son compte YouTube.
+- Import de playlists entières depuis YouTube, Spotify et Deezer : chaque morceau est retrouvé
+  puis téléchargé.
+
+**Entre PC et téléphone**
+- Synchro sur le réseau local : appairage par code à 6 chiffres, lecture en streaming de la
+  collection de l'autre appareil, envoi de morceaux et de playlists.
+
+**Widgets et personnalisation**
+- Widget d'écran d'accueil Android (pochette, titre, boutons de lecture).
+- Platine Barre : un petit lecteur posé dans la barre des tâches Windows, avec visualiseur.
+- Thèmes de couleurs en JSON, remplaçables par `<dossier app>/themes/theme.json`.
+- Mise à jour intégrée depuis les publications GitHub, sur Android comme sur Windows.
+
+Limite connue : pendant un scratch, le son est coupé et reprend à la nouvelle position au
+relâchement.
+
+> **Usage personnel uniquement.** Le téléchargement depuis YouTube est contraire aux conditions
+> d'utilisation de YouTube et peut cesser de marcher quand YouTube change. Platine n'est pas
+> affilié à YouTube, Spotify ou Deezer, et ne sert pas à redistribuer de la musique.
 
 ## Lancer le projet
 
@@ -20,28 +67,6 @@ flutter run -d windows        # ou : flutter run (téléphone branché en USB)
 ```
 
 `flutter create .` génère les dossiers natifs sans toucher à `lib/` ni à `pubspec.yaml`.
-
-## Ce qui marche dans ce premier jet
-
-| Fonction | État |
-|---|---|
-| Import de fichiers ou d'un dossier (mp3, flac, m4a, ogg, opus, wav) | ✅ |
-| Lecture des tags et des pochettes intégrées | ✅ |
-| Étagères : albums (groupés par tags) et playlists en pochettes | ✅ |
-| Carton de cassettes : morceaux sans album | ✅ |
-| Pochette ouverte : le disque sort, liste des morceaux en mini-vinyles | ✅ |
-| Platine : le disque tourne à 33 ⅓ tours/min, le bras avance avec le morceau | ✅ |
-| Scratch : 1 tour en arrière = 1,8 s en arrière (comme un vrai vinyle), retour haptique | ✅ |
-| Interface classique : progression, lecture/pause, précédent/suivant, aléatoire, répétition, file d'attente | ✅ |
-| Playlists : création, ajout (appui long sur un morceau), suppression | ✅ |
-| Android/iOS : lecture en veille, notification, écran verrouillé, boutons du casque | ✅ via audio_service |
-| Windows : lecture | ✅ via libmpv |
-| Téléchargement depuis YouTube : recherche ou lien, audio m4a, titre/artiste/album/pochette | ✅ (yt-dlp sur PC, youtube_explode_dart sur mobile) |
-| Mise à jour intégrée depuis la release GitHub `apk-latest` (Réglages) | ✅ |
-| Thèmes : couleurs dans un JSON, remplaçable par `<dossier app>/themes/theme.json` | ✅ base |
-
-Limite connue : pendant un scratch, le son est coupé et reprend à la nouvelle position
-au relâchement. Entendre le vrai son « à l'envers » demande un moteur audio dédié (phase 2).
 
 ## Architecture
 

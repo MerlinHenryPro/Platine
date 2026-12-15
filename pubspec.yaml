@@ -1,5 +1,5 @@
 name: platine
-description: "Lecteur de musique mobile-first (Android/iOS/Windows) avec interface platine vinyle et étagères."
+description: "Projet étudiant : lecteur de musique Android/Windows avec platine vinyle, alternative personnelle et gratuite aux applis de musique payantes."
 publish_to: 'none'
 version: 0.1.0+1
 
