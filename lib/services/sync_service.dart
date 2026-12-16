@@ -157,11 +157,16 @@ class SyncService extends ChangeNotifier {
 
   Future<Directory> _defaultReceiveDir() async {
     Directory base;
-    if (Platform.isAndroid) {
-      // Dossier de l'appli sur le stockage partagé (pas de permission requise).
-      base = (await getExternalStorageDirectory()) ?? await getApplicationDocumentsDirectory();
-    } else {
-      base = await getApplicationDocumentsDirectory();
+    try {
+      if (Platform.isAndroid) {
+        // Dossier de l'appli sur le stockage partagé (pas de permission requise).
+        base = (await getExternalStorageDirectory()) ?? await getApplicationDocumentsDirectory();
+      } else {
+        base = await getApplicationDocumentsDirectory();
+      }
+    } catch (_) {
+      // Pas de dossier Documents (vu sous Linux) : avant, l'appli restait sur un écran noir.
+      base = _dataDir;
     }
     final d = Directory('${base.path}${Platform.pathSeparator}Platine${Platform.pathSeparator}Reçus');
     await d.create(recursive: true);
