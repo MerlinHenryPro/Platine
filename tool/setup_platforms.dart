@@ -72,13 +72,16 @@ void _android() {
     manifest.writeAsStringSync(m);
   }
 
-  // Synchro en arrière-plan : service de premier plan (flutter_foreground_task)
-  // qui garde Platine joignable quand l'appli est réduite.
-  if (!m.contains('com.pravera.flutter_foreground_task.service.ForegroundService')) {
+  // Synchro en arrière-plan : petit service natif de premier plan (PlatineKeepAlive.kt)
+  // qui garde Platine joignable quand l'appli est réduite. Il ne lance pas de second
+  // moteur Flutter (contrairement à flutter_foreground_task, qui doublait la mémoire
+  // et cassait la notification de lecture d'audio_service).
+  if (!m.contains('PlatineKeepAlive')) {
     m = m.replaceFirstMapped(RegExp(r'<manifest[^>]*>'),
-        (x) => '${x[0]}\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>');
+        (x) => '${x[0]}\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>'
+            '\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>');
     m = m.replaceFirst('</application>', '''        <service
-            android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
+            android:name=".PlatineKeepAlive"
             android:foregroundServiceType="specialUse"
             android:exported="false"
             android:stopWithTask="true">
@@ -156,14 +159,45 @@ class MainActivity : AudioServiceActivity() {
             }
         }
         // Journal du dernier plantage, affiché dans Réglages pour pouvoir l'envoyer.
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            try {
-                File(filesDir, "crash.txt").writeText(
-                    java.util.Date().toString() + " [" + thread.name + "]\\n" + android.util.Log.getStackTraceString(error))
-            } catch (_: Throwable) {}
-            previous?.uncaughtException(thread, error)
+        // Installé une seule fois : le moteur (partagé avec le service audio) est
+        // reconfiguré à chaque réouverture de l'écran, les gestionnaires s'empileraient.
+        if (!crashHandlerInstalled) {
+            crashHandlerInstalled = true
+            val files = applicationContext.filesDir
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                try {
+                    File(files, "crash.txt").writeText(
+                        java.util.Date().toString() + " [" + thread.name + "]\\n" + android.util.Log.getStackTraceString(error))
+                } catch (_: Throwable) {}
+                previous?.uncaughtException(thread, error)
+            }
         }
+        // Synchro en arrière-plan : service natif léger (PlatineKeepAlive).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "platine/keepalive")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> result.success(PlatineKeepAlive.start(applicationContext))
+                    "stop" -> {
+                        PlatineKeepAlive.stop(applicationContext)
+                        result.success(null)
+                    }
+                    "batteryOptimized" -> {
+                        val pm = getSystemService(android.os.PowerManager::class.java)
+                        result.success(!pm.isIgnoringBatteryOptimizations(packageName))
+                    }
+                    "openBatterySettings" -> {
+                        try {
+                            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:\$packageName")))
+                        } catch (_: Throwable) {
+                            try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Throwable) {}
+                        }
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "platine/installer")
             .setMethodCallHandler { call, result ->
                 if (call.method != "installApk") {
@@ -297,6 +331,10 @@ class MainActivity : AudioServiceActivity() {
 
     private var ytdlpReady = false
 
+    companion object {
+        private var crashHandlerInstalled = false
+    }
+
     // yt-dlp embarqué vieillit vite face à YouTube : mise à jour (nightly) au plus une fois par jour.
     private fun ensureFreshYtDlp() {
         val prefs = getSharedPreferences("platine", MODE_PRIVATE)
@@ -321,6 +359,7 @@ class MainActivity : AudioServiceActivity() {
 ''');
     stdout.writeln('MainActivity.kt écrit.');
     File('${kt.parent.path}/PlatineWidget.kt').writeAsStringSync(_widgetKotlin.replaceAll('__PKG__', pkg));
+    File('${kt.parent.path}/PlatineKeepAlive.kt').writeAsStringSync(_keepAliveKotlin.replaceAll('__PKG__', pkg));
     _androidWidget(manifest, pkg);
   }
 
@@ -371,7 +410,14 @@ android {
     // On ne livre que l'ARM 64 bits (tous les téléphones récents) : APK bien plus léger.
     defaultConfig { ndk { abiFilters += listOf("arm64-v8a") } }
     // youtubedl-android exécute Python depuis les bibliothèques natives extraites.
-    packaging { jniLibs { useLegacyPackaging = true } }
+    // abiFilters ne suffit pas pour les bibliothèques des dépendances : sans ces
+    // exclusions, l'APK embarquait aussi Python pour x86_64 et ARM 32 bits (~27 Mo inutiles).
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            excludes += listOf("lib/x86_64/**", "lib/x86/**", "lib/armeabi-v7a/**", "lib/armeabi/**")
+        }
+    }
 }
 ''');
     }
@@ -908,6 +954,111 @@ class PlatineWidget : AppWidgetProvider() {
                 launchIntent(context)?.let { context.startActivity(it) }
             } catch (_: Throwable) {}
         }
+    }
+}
+''';
+
+/// Service de premier plan de la synchro : une notification discrète qui garde le
+/// processus (et donc le serveur de synchro de l'isolate principal) en vie.
+const _keepAliveKotlin = r'''package __PKG__
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+
+class PlatineKeepAlive : Service() {
+    companion object {
+        private const val CHANNEL = "fr.platine.sync"
+        private const val ID = 4732
+
+        /** Démarre le service ; false si Android le refuse (appli pas au premier plan…). */
+        fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, Intent(context, PlatineKeepAlive::class.java))
+            true
+        } catch (_: Throwable) {
+            false
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, PlatineKeepAlive::class.java))
+        }
+    }
+
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL, "Synchro Platine", NotificationManager.IMPORTANCE_MIN).apply {
+                        description = "Garde Platine joignable par tes autres appareils."
+                        setShowBadge(false)
+                    })
+            }
+            val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
+                PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            }
+            val notification = NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(applicationInfo.icon)
+                .setContentTitle("Platine : synchro active")
+                .setContentText("Tes autres appareils peuvent t'envoyer ou écouter ta musique.")
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setOngoing(true)
+                .setContentIntent(open)
+                .build()
+            ServiceCompat.startForeground(this, ID, notification,
+                if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
+            if (wifiLock == null) {
+                @Suppress("DEPRECATION")
+                wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+                    .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "platine:sync").apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+            }
+            if (wakeLock == null) {
+                wakeLock = getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "platine:sync").apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+            }
+        } catch (_: Throwable) {
+            // Android refuse le service (lancé depuis l'arrière-plan…) : on n'insiste pas.
+            stopSelf()
+        }
+        // Pas de redémarrage automatique si Android tue le processus :
+        // c'est l'appli qui relance le service quand on la rouvre.
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        try { wifiLock?.release() } catch (_: Throwable) {}
+        try { wakeLock?.release() } catch (_: Throwable) {}
+        wifiLock = null
+        wakeLock = null
+        super.onDestroy()
     }
 }
 ''';

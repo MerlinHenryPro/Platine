@@ -224,7 +224,8 @@ class _MetadataScreenState extends State<MetadataScreen> {
         );
 
     final coverWidget = _newCover != null
-        ? Image.memory(_newCover!, width: 120, height: 120, fit: BoxFit.cover)
+        ? Image.memory(_newCover!, width: 120, height: 120, fit: BoxFit.cover,
+            cacheWidth: (120 * MediaQuery.devicePixelRatioOf(context)).ceil())
         : CoverArt(path: _currentCoverPath, title: _album.text.isEmpty ? _title.text : _album.text, theme: theme, size: 120);
 
     return Scaffold(
@@ -364,6 +365,7 @@ class _MetadataScreenState extends State<MetadataScreen> {
                                 : Image.network(
                                     c.coverThumbUrl!,
                                     fit: BoxFit.cover,
+                                    cacheWidth: 156,
                                     errorBuilder: (_, _, _) =>
                                         Container(color: theme.woodDark, child: const Icon(Icons.album)),
                                   ),

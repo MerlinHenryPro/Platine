@@ -4,7 +4,8 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/sleeve.dart';
@@ -156,11 +157,16 @@ class SyncService extends ChangeNotifier {
 
   Future<Directory> _defaultReceiveDir() async {
     Directory base;
-    if (Platform.isAndroid) {
-      // Dossier de l'appli sur le stockage partagé (pas de permission requise).
-      base = (await getExternalStorageDirectory()) ?? await getApplicationDocumentsDirectory();
-    } else {
-      base = await getApplicationDocumentsDirectory();
+    try {
+      if (Platform.isAndroid) {
+        // Dossier de l'appli sur le stockage partagé (pas de permission requise).
+        base = (await getExternalStorageDirectory()) ?? await getApplicationDocumentsDirectory();
+      } else {
+        base = await getApplicationDocumentsDirectory();
+      }
+    } catch (_) {
+      // Pas de dossier Documents (vu sous Linux) : avant, l'appli restait sur un écran noir.
+      base = _dataDir;
     }
     final d = Directory('${base.path}${Platform.pathSeparator}Platine${Platform.pathSeparator}Reçus');
     await d.create(recursive: true);
@@ -222,43 +228,31 @@ class SyncService extends ChangeNotifier {
 
   bool get backgroundSupported => Platform.isAndroid;
 
+  static const _keepAlive = MethodChannel('platine/keepalive');
+
   /// À appeler quand l'appli est au premier plan (Android interdit de lancer
   /// un service de premier plan depuis l'arrière-plan).
+  ///
+  /// Service natif léger (PlatineKeepAlive) : avant, flutter_foreground_task lançait
+  /// un second moteur Flutter complet, qui doublait la mémoire et volait la
+  /// notification de lecture au service audio.
   Future<void> startBackground() async {
     if (!backgroundSupported || !background) return;
     try {
-      FlutterForegroundTask.init(
-        androidNotificationOptions: AndroidNotificationOptions(
-          channelId: 'fr.platine.sync',
-          channelName: 'Synchro Platine',
-          channelDescription: 'Garde Platine joignable par tes autres appareils.',
-          channelImportance: NotificationChannelImportance.MIN,
-          priority: NotificationPriority.MIN,
-          onlyAlertOnce: true,
-          showWhen: false,
-        ),
-        iosNotificationOptions: const IOSNotificationOptions(showNotification: false),
-        foregroundTaskOptions: ForegroundTaskOptions(
-          eventAction: ForegroundTaskEventAction.nothing(),
-          allowWakeLock: true,
-          allowWifiLock: true,
-        ),
-      );
-      if (await FlutterForegroundTask.checkNotificationPermission() != NotificationPermission.granted) {
-        await FlutterForegroundTask.requestNotificationPermission();
+      // Android 13+ : sans cette autorisation, la notification de synchro est masquée
+      // (le service tourne quand même). Une seule demande par lancement.
+      if (!_askedNotification) {
+        _askedNotification = true;
+        final st = await Permission.notification.status;
+        if (st.isDenied) await Permission.notification.request();
       }
-      if (await FlutterForegroundTask.isRunningService) return;
-      await FlutterForegroundTask.startService(
-        serviceId: 4732,
-        serviceTypes: [ForegroundServiceTypes.specialUse],
-        notificationTitle: 'Platine : synchro active',
-        notificationText: 'Tes autres appareils peuvent t\'envoyer ou écouter ta musique.',
-        callback: syncServiceCallback,
-      );
+      await _keepAlive.invokeMethod<bool>('start');
     } catch (e) {
       debugPrint('Synchro en arrière-plan impossible : $e');
     }
   }
+
+  bool _askedNotification = false;
 
   Future<void> setBackground(bool on) async {
     background = on;
@@ -269,7 +263,7 @@ class SyncService extends ChangeNotifier {
       await startBackground();
     } else {
       try {
-        await FlutterForegroundTask.stopService();
+        await _keepAlive.invokeMethod<void>('stop');
       } catch (_) {}
     }
   }
@@ -278,8 +272,8 @@ class SyncService extends ChangeNotifier {
   Future<void> openBatterySettings() async {
     if (!backgroundSupported) return;
     try {
-      if (!await FlutterForegroundTask.isIgnoringBatteryOptimizations) {
-        await FlutterForegroundTask.openIgnoreBatteryOptimizationSettings();
+      if (await _keepAlive.invokeMethod<bool>('batteryOptimized') ?? true) {
+        await _keepAlive.invokeMethod<void>('openBatterySettings');
       }
     } catch (_) {}
   }
@@ -844,25 +838,4 @@ class SyncService extends ChangeNotifier {
     if (pos > 0) await audio.seek(Duration(milliseconds: pos));
     incoming.value = 'Lecture lancée depuis ${j['from'] ?? 'l\'autre appareil'}.';
   }
-}
-
-/// Le service de premier plan sert seulement à garder l'appli en vie :
-/// le serveur de synchro tourne dans l'isolate principal.
-@pragma('vm:entry-point')
-void syncServiceCallback() {
-  FlutterForegroundTask.setTaskHandler(_KeepAliveHandler());
-}
-
-class _KeepAliveHandler extends TaskHandler {
-  @override
-  Future<void> onStart(DateTime timestamp, TaskStarter starter) async {}
-
-  @override
-  void onRepeatEvent(DateTime timestamp) {}
-
-  @override
-  Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
-
-  @override
-  void onNotificationPressed() => FlutterForegroundTask.launchApp();
 }

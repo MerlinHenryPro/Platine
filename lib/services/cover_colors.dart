@@ -65,11 +65,32 @@ class CoverColors {
     });
   }
 
+  /// Pochettes décodées en même temps : en faisant défiler un long rack,
+  /// chaque tranche visible lançait son décodage, tous à la fois.
+  static int _running = 0;
+  static final List<Completer<void>> _waiting = [];
+
   static Future<Color?> _compute(String path) async {
+    if (_running >= 2) {
+      final turn = Completer<void>();
+      _waiting.add(turn);
+      await turn.future;
+    }
+    _running++;
+    try {
+      return await _decode(path);
+    } finally {
+      _running--;
+      if (_waiting.isNotEmpty) _waiting.removeAt(0).complete();
+    }
+  }
+
+  static Future<Color?> _decode(String path) async {
     try {
       final bytes = await File(path).readAsBytes();
       final codec = await ui.instantiateImageCodec(bytes, targetWidth: 32, targetHeight: 32);
       final frame = await codec.getNextFrame();
+      codec.dispose();
       final data = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
       frame.image.dispose();
       if (data == null) return null;

@@ -1,7 +1,7 @@
 /// Un morceau de la collection. Stocké en JSON dans library.json.
 class Track {
   final String id; // hash du chemin
-  final String path;
+  String path;
   String title;
   String artist;
   String? album;
