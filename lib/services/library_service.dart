@@ -44,7 +44,9 @@ class LibraryService extends ChangeNotifier {
   Future<void> init() async {
     _dataDir = await getApplicationSupportDirectory();
     await Directory('${_dataDir.path}/covers').create(recursive: true);
-    final f = File('${_dataDir.path}/library.json');
+    var f = File('${_dataDir.path}/library.json');
+    final tmp = File('${f.path}.tmp');
+    if (!await f.exists() && await tmp.exists()) f = tmp;
     if (await f.exists()) {
       try {
         final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
@@ -65,15 +67,40 @@ class LibraryService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _save() async {
-    final f = File('${_dataDir.path}/library.json');
-    await f.writeAsString(
-      jsonEncode({
-        'tracks': _tracks.values.map((t) => t.toJson()).toList(),
-        'playlists': _playlists.map((p) => p.toJson()).toList(),
-        'settings': {'autoFillOnImport': autoFillOnImport, 'prefs': _prefs},
-      }),
-    );
+  /// Enregistrement de library.json, une écriture à la fois.
+  /// Avant, chaque modification lançait sa propre écriture du fichier : en
+  /// modifiant plusieurs morceaux d'affilée, elles se chevauchaient (fichier
+  /// abîmé, mémoire qui grimpe). Maintenant, les demandes faites pendant une
+  /// écriture sont regroupées en une seule écriture suivante.
+  Future<void>? _saving;
+  bool _dirty = false;
+
+  Future<void> _save() {
+    _dirty = true;
+    return _saving ??= _flush();
+  }
+
+  Future<void> _flush() async {
+    try {
+      while (_dirty) {
+        _dirty = false;
+        final json = jsonEncode({
+          'tracks': _tracks.values.map((t) => t.toJson()).toList(),
+          'playlists': _playlists.map((p) => p.toJson()).toList(),
+          'settings': {'autoFillOnImport': autoFillOnImport, 'prefs': _prefs},
+        });
+        // Fichier temporaire puis renommage : un plantage pendant l'écriture
+        // ne peut plus laisser une bibliothèque à moitié écrite.
+        final f = File('${_dataDir.path}/library.json');
+        final tmp = File('${f.path}.tmp');
+        await tmp.writeAsString(json, flush: true);
+        await tmp.rename(f.path);
+      }
+    } catch (e) {
+      debugPrint('Bibliothèque non enregistrée : $e');
+    } finally {
+      _saving = null;
+    }
   }
 
   // ---------- Import ----------
@@ -89,9 +116,125 @@ class LibraryService extends ChangeNotifier {
 
   /// Choisir des fichiers audio (toutes plateformes).
   Future<void> pickFiles() async {
+    if (Platform.isAndroid) await _ensurePermission();
     final files = await FilePicker.pickFiles(type: FileType.audio);
-    final paths = files.map((f) => f.path).whereType<String>().toList();
+    var paths = files.map((f) => f.path).whereType<String>().toList();
+    if (Platform.isAndroid) paths = await _adoptPickerCopies(paths);
     await importPaths(paths);
+  }
+
+  // ---------- Copies du sélecteur (Android) ----------
+
+  /// Le sélecteur Android recopie chaque morceau choisi dans le cache de l'appli,
+  /// dans un nouveau dossier à chaque fois : ces copies s'accumulaient sans jamais
+  /// être effacées, et Android peut aussi vider ce cache à tout moment (morceaux
+  /// perdus). On garde le vrai fichier quand on le retrouve, sinon on range la
+  /// copie dans le stockage de Platine ; le cache est ensuite vidé.
+  Future<List<String>> _adoptPickerCopies(List<String> paths) async {
+    final out = <String>[];
+    _OriginalIndex? index;
+    for (final p in paths) {
+      if (!p.contains('/cache/file_picker/')) {
+        out.add(p);
+        continue;
+      }
+      index ??= await _OriginalIndex.build();
+      out.add(await _adoptOne(p, index));
+    }
+    return out;
+  }
+
+  Future<String> _adoptOne(String copyPath, _OriginalIndex index) async {
+    final copy = File(copyPath);
+    try {
+      if (!await copy.exists()) return copyPath;
+      final original = await index.find(copy);
+      if (original != null) {
+        // Déjà dans la bibliothèque par son vrai chemin, ou nouveau : la copie ne sert plus.
+        await copy.delete();
+        return original;
+      }
+      final dir = Directory('${_dataDir.path}/platine_imported');
+      await dir.create(recursive: true);
+      final name = copyPath.split('/').last;
+      var dest = File('${dir.path}/$name');
+      var n = 1;
+      while (await dest.exists()) {
+        if (await dest.length() == await copy.length()) {
+          await copy.delete();
+          return dest.path;
+        }
+        final dot = name.lastIndexOf('.');
+        dest = File(dot > 0
+            ? '${dir.path}/${name.substring(0, dot)} ($n)${name.substring(dot)}'
+            : '${dir.path}/$name ($n)');
+        n++;
+      }
+      try {
+        return (await copy.rename(dest.path)).path;
+      } on FileSystemException {
+        await copy.copy(dest.path);
+        await copy.delete();
+        return dest.path;
+      }
+    } catch (_) {
+      return copyPath;
+    }
+  }
+
+  /// Au lancement : fait passer les anciens morceaux importés par le sélecteur hors
+  /// du cache, vide le cache du sélecteur et supprime les pochettes qui ne servent
+  /// plus (chaque modification de pochette en créait une nouvelle).
+  Future<void> tidyStorage() async {
+    try {
+      if (Platform.isAndroid) {
+        final copies = _tracks.values.where((t) => t.path.contains('/cache/file_picker/')).toList();
+        if (copies.isNotEmpty) {
+          final index = await _OriginalIndex.build();
+          var changed = false;
+          for (final t in copies) {
+            final dest = await _adoptOne(t.path, index);
+            if (dest != t.path) {
+              // Un même morceau importé deux fois : on garde une seule entrée.
+              final dup = _tracks.values.where((o) => o.id != t.id && o.path == dest).firstOrNull;
+              if (dup != null) {
+                _tracks.remove(t.id);
+                for (final pl in _playlists) {
+                  final i = pl.trackIds.indexOf(t.id);
+                  if (i >= 0) pl.trackIds[i] = dup.id;
+                }
+              } else {
+                t.path = dest;
+              }
+              changed = true;
+            }
+          }
+          if (changed) {
+            await _save();
+            notifyListeners();
+          }
+        }
+        // Plus aucun morceau ne dépend du cache du sélecteur : on le vide.
+        if (!_tracks.values.any((t) => t.path.contains('/cache/file_picker/'))) {
+          final cache = Directory('${(await getTemporaryDirectory()).path}/file_picker');
+          if (await cache.exists()) await cache.delete(recursive: true);
+        }
+      }
+
+      // Pochettes orphelines (âgées d'au moins une heure : une pochette toute neuve
+      // peut appartenir à un téléchargement en cours).
+      final used = _tracks.values.map((t) => t.coverPath).whereType<String>().toSet();
+      final covers = Directory('${_dataDir.path}/covers');
+      if (await covers.exists()) {
+        final limit = DateTime.now().subtract(const Duration(hours: 1));
+        await for (final e in covers.list()) {
+          if (e is! File || used.contains(e.path)) continue;
+          if ((await e.lastModified()).isBefore(limit)) await e.delete();
+        }
+      }
+    } catch (e) {
+      debugPrint('Nettoyage du stockage : $e');
+    }
   }
 
   /// Choisir un dossier et l'analyser récursivement (surtout PC).
@@ -139,7 +282,9 @@ class LibraryService extends ChangeNotifier {
     final fileName = path.split(Platform.pathSeparator).last;
     final fallbackTitle = fileName.contains('.') ? fileName.substring(0, fileName.lastIndexOf('.')) : fileName;
     try {
-      final m = readMetadata(File(path), getImage: true);
+      // Lecture des tags hors du fil de l'interface : sur un gros import, elle
+      // bloquait l'écran (écran figé ou noir, puis « l'appli ne répond pas »).
+      final m = await Isolate.run(() => readMetadata(File(path), getImage: true));
       String? coverPath;
       if (m.pictures.isNotEmpty) {
         final pic = m.pictures.first;
@@ -258,7 +403,9 @@ class LibraryService extends ChangeNotifier {
       path.startsWith('/storage/') && !path.contains('/Android/data/');
 
   /// Le sélecteur de fichiers Android travaille sur une copie dans le cache de l'appli.
-  static bool _isPickerCopy(String path) => Platform.isAndroid && path.contains('/cache/file_picker/');
+  /// (ou une copie rangée dans Platine/importés quand l'original est introuvable).
+  static bool _isPickerCopy(String path) =>
+      Platform.isAndroid && (path.contains('/cache/file_picker/') || path.contains('/platine_imported/'));
 
   /// Retrouve le vrai fichier d'une copie du sélecteur (même nom, même taille)
   /// dans les dossiers de musique habituels. Demande l'accès aux fichiers.
@@ -322,10 +469,16 @@ class LibraryService extends ChangeNotifier {
   }
 
   /// Réécrit les tags du fichier, hors du fil de l'interface.
-  Future<String?> writeTags(Track t, {String? path, Uint8List? coverBytes, bool removeCover = false}) async {
+  /// Les réécritures passent une par une : chacune charge le fichier audio en
+  /// mémoire, et plusieurs modifications rapprochées en lançaient autant à la fois.
+  Future<String?> writeTags(Track t, {String? path, Uint8List? coverBytes, bool removeCover = false}) {
     final target = path ?? t.path;
-    return _writeTagsAt(target, t, coverBytes: coverBytes, removeCover: removeCover);
+    final done = _tagWrites.then((_) => _writeTagsAt(target, t, coverBytes: coverBytes, removeCover: removeCover));
+    _tagWrites = done.then((_) {}, onError: (_) {});
+    return done;
   }
+
+  Future<void> _tagWrites = Future.value();
 
   Future<String?> _writeTagsAt(String path, Track t, {Uint8List? coverBytes, bool removeCover = false}) async {
     final title = t.title,
@@ -685,4 +838,48 @@ int compareAlbumOrder(Track a, Track b) {
   if (r != 0) return r;
   r = (a.trackNumber ?? 999).compareTo(b.trackNumber ?? 999);
   return r != 0 ? r : c(a.title, b.title);
+}
+
+/// Index des fichiers audio des dossiers habituels du téléphone, pour retrouver
+/// le vrai fichier d'une copie du sélecteur (même nom, même taille).
+/// Lecture seule : il suffit de l'autorisation « musique et audio ».
+class _OriginalIndex {
+  final Map<String, List<String>> _byName;
+  _OriginalIndex(this._byName);
+
+  static Future<_OriginalIndex> build() async {
+    final byName = <String, List<String>>{};
+    try {
+      final granted = await Permission.audio.isGranted || await Permission.storage.isGranted;
+      if (!granted) return _OriginalIndex(byName);
+      const roots = ['Music', 'Download', 'Downloads', 'Documents', 'Audiobooks', 'Podcasts', 'Recordings'];
+      for (final r in roots) {
+        final dir = Directory('/storage/emulated/0/$r');
+        if (!await dir.exists()) continue;
+        try {
+          await for (final e in dir.list(recursive: true, followLinks: false)) {
+            if (e is File && _audioExtensions.contains(e.path.split('.').last.toLowerCase())) {
+              byName.putIfAbsent(e.path.split('/').last, () => []).add(e.path);
+            }
+          }
+        } catch (_) {
+          // Dossier illisible : on passe au suivant.
+        }
+      }
+    } catch (_) {}
+    return _OriginalIndex(byName);
+  }
+
+  Future<String?> find(File copy) async {
+    final candidates = _byName[copy.path.split('/').last];
+    if (candidates == null) return null;
+    final size = await copy.length();
+    for (final c in candidates) {
+      try {
+        final f = File(c);
+        if (await f.length() == size && await f.exists()) return c;
+      } catch (_) {}
+    }
+    return null;
+  }
 }

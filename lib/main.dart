@@ -39,9 +39,16 @@ Future<void> main() async {
   final audio = await initAudio();
   final library = LibraryService();
   await library.init();
+  // Copies du sélecteur et pochettes inutiles : rangées en arrière-plan.
+  unawaited(library.tidyStorage());
   // Synchro PC/mobile : serveur local + découverte des autres appareils.
+  // Une erreur ici ne doit jamais empêcher l'appli de s'afficher (écran noir).
   final sync = SyncService(library: library, audio: audio);
-  await sync.init();
+  try {
+    await sync.init();
+  } catch (e, st) {
+    unawaited(CrashLog.write(e, st));
+  }
   // Windows : widget de barre des tâches (programme d'arrière-plan « Platine Barre »).
   final taskbar = TaskbarService();
   unawaited(taskbar.init());

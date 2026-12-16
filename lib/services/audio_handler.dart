@@ -7,6 +7,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/track.dart';
+import 'crash_log.dart';
 
 /// Une place dans la file de lecture.
 class QueueEntry {
@@ -337,7 +338,20 @@ Future<PlatineAudioHandler> initAudio() async {
   // Windows : audio_service_win expose Platine aux contrôles média de Windows (SMTC) :
   // touches multimédia, panneau du volume, et le widget de barre des tâches (Platine Barre).
   if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows) {
-    return AudioService.init(
+    try {
+      return await _initService();
+    } catch (e, st) {
+      // Service système indisponible : on joue quand même (sans notification)
+      // plutôt que de rester bloqué sur un écran noir.
+      unawaited(CrashLog.write(e, st));
+      return PlatineAudioHandler();
+    }
+  }
+  // Linux : pas de service système.
+  return PlatineAudioHandler();
+}
+
+Future<PlatineAudioHandler> _initService() => AudioService.init(
       builder: PlatineAudioHandler.new,
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'fr.platine.audio',
@@ -346,7 +360,3 @@ Future<PlatineAudioHandler> initAudio() async {
         androidStopForegroundOnPause: true,
       ),
     );
-  }
-  // Linux : pas de service système.
-  return PlatineAudioHandler();
-}
