@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -38,6 +39,11 @@ class _MetadataScreenState extends State<MetadataScreen> {
 
   Uint8List? _newCover;
   bool _removeCover = false;
+
+  /// Pochette d'une proposition en ligne, quand il y en a déjà une :
+  /// elle n'est prise que si on la choisit (une pochette rare ne doit pas
+  /// être remplacée sans qu'on le veuille).
+  Uint8List? _proposedCover;
   bool _writeToFile = true;
   bool _saving = false;
 
@@ -84,6 +90,105 @@ class _MetadataScreenState extends State<MetadataScreen> {
       _newCover = bytes;
       _removeCover = false;
     });
+  }
+
+  /// Choisir parmi les pochettes gardées par Platine (y compris celles
+  /// retirées ou remplacées ces derniers mois).
+  Future<void> _pickStoredCover() async {
+    final lib = context.read<LibraryService>();
+    final files = await lib.storedCovers();
+    if (!mounted) return;
+    if (files.isEmpty) {
+      _snack('Aucune pochette gardée pour le moment.');
+      return;
+    }
+    final picked = await showModalBottomSheet<File>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(c).height * 0.7,
+          child: Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(14),
+                child: Text('Pochettes de Platine (les plus récentes d\'abord)'),
+              ),
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.all(8),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 110,
+                    mainAxisSpacing: 6,
+                    crossAxisSpacing: 6,
+                  ),
+                  itemCount: files.length,
+                  itemBuilder: (_, i) => InkWell(
+                    onTap: () => Navigator.pop(c, files[i]),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: Image.file(
+                        files[i],
+                        fit: BoxFit.cover,
+                        cacheWidth: 220,
+                        errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null) return;
+    final bytes = await picked.readAsBytes();
+    if (!mounted) return;
+    setState(() {
+      _newCover = bytes;
+      _removeCover = false;
+    });
+  }
+
+  // ---------- Restaurer ----------
+
+  Future<void> _restore() async {
+    final lib = context.read<LibraryService>();
+    final when = _tracks.map(lib.lastEditOf).whereType<DateTime>().fold<DateTime?>(
+          null,
+          (a, b) => a == null || b.isAfter(a) ? b : a,
+        );
+    final label = when == null
+        ? ''
+        : ' du ${when.day.toString().padLeft(2, '0')}/${when.month.toString().padLeft(2, '0')} '
+            'à ${when.hour.toString().padLeft(2, '0')}h${when.minute.toString().padLeft(2, '0')}';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Restaurer les infos d\'avant ?'),
+        content: Text(
+          'Titre, artiste, album, année, genre et pochette reviennent comme avant la modification$label.'
+          '${_writeToFile ? ' Le fichier est aussi remis à jour.' : ''}',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Restaurer')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (_writeToFile && _tracks.any(lib.needsFileAccess) && !await lib.hasFileWriteAccess()) {
+      if (!mounted) return;
+      await askFileWriteAccess(context);
+      if (!mounted) return;
+    }
+    setState(() => _saving = true);
+    final err = await lib.restorePrevious(_tracks, writeToFile: _writeToFile);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    _snack(err ?? 'Infos d\'avant restaurées.');
+    Navigator.pop(context);
   }
 
   // ---------- Recherche en ligne ----------
@@ -140,8 +245,11 @@ class _MetadataScreenState extends State<MetadataScreen> {
     if (c.coverUrls.isNotEmpty) {
       final bytes = await context.read<LibraryService>().metadata.downloadCover(c.coverUrls);
       if (!mounted) return;
+      final hasCover = _newCover != null || _currentCoverPath != null;
       setState(() {
-        if (bytes != null) {
+        if (bytes != null && hasCover) {
+          _proposedCover = bytes;
+        } else if (bytes != null) {
           _newCover = bytes;
           _removeCover = false;
         }
@@ -278,6 +386,34 @@ class _MetadataScreenState extends State<MetadataScreen> {
                                 icon: const Icon(Icons.image_outlined, size: 18),
                                 label: const Text('Choisir une image'),
                               ),
+                              TextButton.icon(
+                                onPressed: _pickStoredCover,
+                                icon: const Icon(Icons.photo_library_outlined, size: 18),
+                                label: const Text('Pochettes de Platine'),
+                              ),
+                              if (_proposedCover != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Row(
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(3),
+                                        child: Image.memory(_proposedCover!, width: 36, height: 36, fit: BoxFit.cover),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: TextButton(
+                                          onPressed: () => setState(() {
+                                            _newCover = _proposedCover;
+                                            _proposedCover = null;
+                                            _removeCover = false;
+                                          }),
+                                          child: const Text('Prendre la pochette proposée'),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               if (_newCover != null || _currentCoverPath != null)
                                 TextButton(
                                   onPressed: () => setState(() {
@@ -307,6 +443,15 @@ class _MetadataScreenState extends State<MetadataScreen> {
                       field(_genre, 'Genre', flex: 2),
                     ]),
                     const SizedBox(height: 4),
+                    if (_tracks.any(context.read<LibraryService>().canRestore))
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: _saving ? null : _restore,
+                          icon: const Icon(Icons.history_rounded, size: 18),
+                          label: const Text('Restaurer les infos d\'avant'),
+                        ),
+                      ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       value: _writeToFile,

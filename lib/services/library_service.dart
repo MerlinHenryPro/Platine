@@ -34,6 +34,11 @@ class LibraryService extends ChangeNotifier {
 
   /// Préférences d'affichage (onglet ouvert, tris…), gardées avec la bibliothèque.
   final Map<String, dynamic> _prefs = {};
+
+  /// Infos de chaque morceau avant ses dernières modifications (les plus
+  /// récentes en dernier), pour pouvoir revenir en arrière.
+  final Map<String, List<Map<String, dynamic>>> _history = {};
+  static const _historyDepth = 5;
   T? pref<T>(String key) => _prefs[key] is T ? _prefs[key] as T : null;
   Future<void> setPref(String key, Object? value) async {
     _prefs[key] = value;
@@ -60,6 +65,10 @@ class LibraryService extends ChangeNotifier {
         final settings = j['settings'] as Map<String, dynamic>? ?? {};
         autoFillOnImport = settings['autoFillOnImport'] as bool? ?? true;
         _prefs.addAll((settings['prefs'] as Map?)?.cast<String, dynamic>() ?? {});
+        final h = j['metaHistory'] as Map<String, dynamic>? ?? {};
+        h.forEach((id, list) {
+          if (list is List) _history[id] = [for (final e in list) (e as Map).cast<String, dynamic>()];
+        });
       } catch (e) {
         lastError = 'Bibliothèque illisible : $e';
       }
@@ -88,6 +97,7 @@ class LibraryService extends ChangeNotifier {
           'tracks': _tracks.values.map((t) => t.toJson()).toList(),
           'playlists': _playlists.map((p) => p.toJson()).toList(),
           'settings': {'autoFillOnImport': autoFillOnImport, 'prefs': _prefs},
+          'metaHistory': _history,
         });
         // Fichier temporaire puis renommage : un plantage pendant l'écriture
         // ne peut plus laisser une bibliothèque à moitié écrite.
@@ -223,13 +233,35 @@ class LibraryService extends ChangeNotifier {
 
       // Pochettes orphelines (âgées d'au moins une heure : une pochette toute neuve
       // peut appartenir à un téléchargement en cours).
-      final used = _tracks.values.map((t) => t.coverPath).whereType<String>().toSet();
+      // Elles ne sont plus effacées tout de suite : elles passent dans
+      // covers/retirees et restent au choix (« Pochettes de Platine ») 90 jours.
+      _history.removeWhere((id, _) => !_tracks.containsKey(id));
+      final used = {
+        ..._tracks.values.map((t) => t.coverPath).whereType<String>(),
+        for (final list in _history.values) ...list.map((e) => e['coverPath']).whereType<String>(),
+      };
       final covers = Directory('${_dataDir.path}/covers');
+      final retired = Directory('${covers.path}/retirees');
       if (await covers.exists()) {
         final limit = DateTime.now().subtract(const Duration(hours: 1));
         await for (final e in covers.list()) {
           if (e is! File || used.contains(e.path)) continue;
-          if ((await e.lastModified()).isBefore(limit)) await e.delete();
+          if ((await e.lastModified()).isBefore(limit)) {
+            await retired.create(recursive: true);
+            final dest = File('${retired.path}/${e.uri.pathSegments.last}');
+            if (await dest.exists()) {
+              await e.delete();
+            } else {
+              await e.rename(dest.path);
+              await dest.setLastModified(DateTime.now());
+            }
+          }
+        }
+      }
+      if (await retired.exists()) {
+        final purge = DateTime.now().subtract(const Duration(days: 90));
+        await for (final e in retired.list()) {
+          if (e is File && (await e.lastModified()).isBefore(purge)) await e.delete();
         }
       }
     } catch (e) {
@@ -342,6 +374,95 @@ class LibraryService extends ChangeNotifier {
     return f.path;
   }
 
+  /// Toutes les pochettes gardées par Platine (celles des morceaux et celles
+  /// retirées ces derniers mois), les plus récentes d'abord.
+  Future<List<File>> storedCovers() async {
+    final out = <(File, DateTime)>[];
+    for (final d in [Directory('${_dataDir.path}/covers'), Directory('${_dataDir.path}/covers/retirees')]) {
+      if (!await d.exists()) continue;
+      await for (final e in d.list()) {
+        if (e is File) out.add((e, await e.lastModified()));
+      }
+    }
+    out.sort((a, b) => b.$2.compareTo(a.$2));
+    return [for (final e in out) e.$1];
+  }
+
+  static Map<String, dynamic> _snapshot(Track t) => {
+    'title': t.title,
+    'artist': t.artist,
+    'album': t.album,
+    'albumArtist': t.albumArtist,
+    'trackNumber': t.trackNumber,
+    'year': t.year,
+    'genre': t.genre,
+    'coverPath': t.coverPath,
+  };
+
+  static bool _sameInfo(Map<String, dynamic> a, Map<String, dynamic> b) =>
+      a.keys.every((k) => k == 'at' || a[k] == b[k]);
+
+  /// Le morceau a-t-il des infos d'avant une modification à restaurer ?
+  bool canRestore(Track t) => _history[t.id]?.isNotEmpty ?? false;
+
+  /// Date de la dernière modification qu'on peut annuler.
+  DateTime? lastEditOf(Track t) {
+    final at = _history[t.id]?.lastOrNull?['at'];
+    return at is int ? DateTime.fromMillisecondsSinceEpoch(at) : null;
+  }
+
+  /// Remet les infos (et la pochette) d'avant la dernière modification.
+  /// Plusieurs appels successifs remontent plus loin (jusqu'à 5 modifications).
+  Future<String?> restorePrevious(List<Track> tracks, {bool writeToFile = true}) async {
+    final restored = <Track>[];
+    for (final t in tracks) {
+      final list = _history[t.id];
+      if (list == null || list.isEmpty) continue;
+      final s = list.removeLast();
+      if (list.isEmpty) _history.remove(t.id);
+      t.title = s['title'] as String? ?? t.title;
+      t.artist = s['artist'] as String? ?? 'Artiste inconnu';
+      t.album = s['album'] as String?;
+      t.albumArtist = s['albumArtist'] as String?;
+      t.trackNumber = s['trackNumber'] as int?;
+      t.year = s['year'] as int?;
+      t.genre = s['genre'] as String?;
+      final cover = s['coverPath'] as String?;
+      // Pochette passée entre-temps dans les pochettes retirées : on la reprend.
+      t.coverPath = cover == null ? null : await _bringBackCover(cover);
+      restored.add(t);
+    }
+    if (restored.isEmpty) return null;
+    await _save();
+    notifyListeners();
+    if (!writeToFile) return null;
+    final errors = <String>[];
+    for (final t in restored) {
+      final bytes = t.coverPath == null ? null : await _readCover(t.coverPath!);
+      final err = await _writeAll(t, coverBytes: bytes, removeCover: t.coverPath == null);
+      if (err != null) errors.add(err);
+    }
+    return errors.isEmpty ? null : errors.first;
+  }
+
+  Future<String?> _bringBackCover(String path) async {
+    if (await File(path).exists()) return path;
+    final name = path.split(Platform.pathSeparator).last.split('/').last;
+    final retired = File('${_dataDir.path}/covers/retirees/$name');
+    if (!await retired.exists()) return null;
+    final dest = '${_dataDir.path}/covers/$name';
+    await retired.rename(dest);
+    return dest;
+  }
+
+  Future<Uint8List?> _readCover(String path) async {
+    try {
+      return await File(path).readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Édition manuelle (ou validation d'une proposition en ligne).
   /// Les champs à null ne changent pas ; une chaîne vide efface le champ.
   /// Si [writeToFile], les tags du fichier (MP3, MP4/M4A, FLAC…) sont aussi réécrits.
@@ -362,7 +483,18 @@ class LibraryService extends ChangeNotifier {
     String? coverPath;
     if (coverBytes != null) coverPath = await _storeCover(coverBytes);
     String? clean(String v) => v.trim().isEmpty ? null : v.trim();
+    // Pochette de chaque album avant la modification : un morceau sans pochette
+    // à lui affichait celle de son album (prise sur un autre morceau). S'il
+    // change d'album, il l'emporte avec lui au lieu de se retrouver sans rien.
+    final albumCovers = <String, String>{};
+    for (final t in _tracks.values) {
+      final k = t.albumGroupKey;
+      if (k != null && t.coverPath != null) albumCovers.putIfAbsent(k, () => t.coverPath!);
+    }
+    final inherited = <String, String>{};
     for (final t in tracks) {
+      final before = _snapshot(t);
+      final oldKey = t.albumGroupKey;
       if (title != null && title.trim().isNotEmpty) t.title = title.trim();
       if (artist != null) t.artist = clean(artist) ?? 'Artiste inconnu';
       if (album != null) t.album = clean(album);
@@ -372,28 +504,47 @@ class LibraryService extends ChangeNotifier {
       if (genre != null) t.genre = clean(genre);
       if (coverPath != null) t.coverPath = coverPath;
       if (removeCover) t.coverPath = null;
+      if (!removeCover && t.coverPath == null && oldKey != null && t.albumGroupKey != oldKey) {
+        final c = albumCovers[oldKey];
+        if (c != null) t.coverPath = inherited[t.id] = c;
+      }
+      // On garde les infos d'avant, pour « Restaurer les infos d'avant ».
+      if (!_sameInfo(before, _snapshot(t))) {
+        final list = _history.putIfAbsent(t.id, () => []);
+        list.add({...before, 'at': DateTime.now().millisecondsSinceEpoch});
+        if (list.length > _historyDepth) list.removeAt(0);
+      }
     }
     await _save();
     notifyListeners();
     if (!writeToFile) return null;
 
     final errors = <String>[];
-    final canWriteShared = await hasFileWriteAccess();
     for (final t in tracks) {
-      if (t.path.startsWith('http')) continue;
-      // Copie faite par le sélecteur Android : on écrit aussi dans le fichier d'origine.
-      final original = _isPickerCopy(t.path) ? await _findOriginal(t.path) : null;
-      for (final path in [t.path, ?original]) {
-        if (Platform.isAndroid && _isSharedStorage(path) && !canWriteShared) {
-          errors.add('Infos enregistrées dans Platine. Pour les écrire dans le fichier, '
-              'autorise Platine à modifier tes fichiers (Réglages > Infos des morceaux).');
-          continue;
-        }
-        final err = await writeTags(t, path: path, coverBytes: coverBytes, removeCover: removeCover);
-        if (err != null) errors.add(err);
-      }
+      final own = coverBytes ?? (inherited[t.id] == null ? null : await _readCover(inherited[t.id]!));
+      final err = await _writeAll(t, coverBytes: own, removeCover: removeCover);
+      if (err != null) errors.add(err);
     }
     return errors.isEmpty ? null : errors.first;
+  }
+
+  /// Écrit les tags du morceau dans son fichier (et dans l'original, pour une
+  /// copie du sélecteur Android).
+  Future<String?> _writeAll(Track t, {Uint8List? coverBytes, bool removeCover = false}) async {
+    if (t.path.startsWith('http')) return null;
+    final canWriteShared = await hasFileWriteAccess();
+    // Copie faite par le sélecteur Android : on écrit aussi dans le fichier d'origine.
+    final original = _isPickerCopy(t.path) ? await _findOriginal(t.path) : null;
+    String? error;
+    for (final path in [t.path, ?original]) {
+      if (Platform.isAndroid && _isSharedStorage(path) && !canWriteShared) {
+        error ??= 'Infos enregistrées dans Platine. Pour les écrire dans le fichier, '
+            'autorise Platine à modifier tes fichiers (Réglages > Infos des morceaux).';
+        continue;
+      }
+      error ??= await writeTags(t, path: path, coverBytes: coverBytes, removeCover: removeCover);
+    }
+    return error;
   }
 
   // ---------- Droit de modifier les fichiers (Android) ----------
@@ -645,6 +796,7 @@ class LibraryService extends ChangeNotifier {
 
   Future<void> removeTrack(Track t) async {
     _tracks.remove(t.id);
+    _history.remove(t.id);
     for (final p in _playlists) {
       p.trackIds.remove(t.id);
     }
