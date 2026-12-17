@@ -30,10 +30,27 @@ class QueueEntry {
 ///   choisir un titre à la main vide cette liste.
 /// - Aléatoire : on tire un ordre où chaque titre passe une fois ; quand
 ///   tout est écouté, on retire un nouvel ordre (une boucle sans répétition).
+///
+/// Le lecteur ne reçoit qu'une fenêtre de la liste (quelques dizaines de
+/// titres d'avance) : le reste attend dans [_pending] et arrive au fur et à
+/// mesure. Ainsi une bibliothèque de n'importe quelle taille (2 000, 20 000
+/// titres…) est jouée en entier sans charger des milliers de sources.
 class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   final AudioPlayer player = AudioPlayer();
   final List<QueueEntry> _entries = [];
   List<Track> _context = [];
+
+  /// La suite de la liste, pas encore donnée au lecteur (dans l'ordre de lecture).
+  List<Track> _pending = [];
+
+  /// Titres d'avance donnés au lecteur à chaque fois.
+  static const _window = 30;
+
+  /// Quand il reste moins de titres d'avance que ça, on recharge.
+  static const _lowWater = 8;
+
+  /// Historique gardé dans le lecteur (pour « précédent »).
+  static const _history = 100;
   String contextLabel = '';
   bool _shuffle = false;
   AudioServiceRepeatMode _repeat = AudioServiceRepeatMode.none;
@@ -78,8 +95,12 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
     });
   }
 
-  List<Track> get tracks => _entries.map((e) => e.track).toList();
+  /// Toute la file, y compris la suite pas encore chargée dans le lecteur.
+  List<Track> get tracks => [..._entries.map((e) => e.track), ..._pending];
   List<QueueEntry> get entries => List.unmodifiable(_entries);
+
+  /// La suite de la liste après les titres chargés dans le lecteur.
+  List<Track> get pending => List.unmodifiable(_pending);
   bool get shuffle => _shuffle;
 
   Track? get currentTrack {
@@ -132,20 +153,28 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
         contextLabel = label ?? '';
         final start = startIndex.clamp(0, tracks.length - 1);
         _entries.clear();
+        List<Track> order;
+        int first;
         if (_shuffle) {
-          final first = tracks[start];
           final rest = List.of(tracks)..removeAt(start);
-          _entries.addAll([first, ..._shuffled(rest)].map(_entry));
+          order = [tracks[start], ..._shuffled(rest)];
+          first = 0;
         } else {
-          _entries.addAll(tracks.map(_entry));
+          // Un peu d'historique avant le titre choisi, pour « précédent ».
+          final from = max(0, start - _history);
+          order = tracks.sublist(from);
+          first = start - from;
         }
+        final end = min(order.length, first + 1 + _window);
+        _entries.addAll(order.sublist(0, end).map(_entry));
+        _pending = order.sublist(end);
         _publish();
         await player.setAudioSources(
           _entries.map(_source).toList(),
-          initialIndex: _shuffle ? 0 : start,
+          initialIndex: first,
           initialPosition: Duration.zero,
         );
-        mediaItem.add(queue.value[_shuffle ? 0 : start]);
+        mediaItem.add(queue.value[first]);
         unawaited(player.play()); // play() ne se termine qu'à la pause : ne pas l'attendre
       });
 
@@ -184,6 +213,31 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
         await player.removeAudioSourceAt(index);
       });
 
+  /// Retire un titre de la suite pas encore chargée.
+  Future<void> removePendingAt(int index) => _serial(() async {
+        if (index < 0 || index >= _pending.length) return;
+        _pending.removeAt(index);
+        _publish();
+      });
+
+  /// Choisir dans la file un titre de la suite pas encore chargée : comme
+  /// [skipToQueueItem], les titres sautés passent (ils ne seront pas joués).
+  Future<void> skipToPending(int index) => _serial(() async {
+        if (index < 0 || index >= _pending.length) return;
+        await _clearUpNext();
+        final i = player.currentIndex ?? -1;
+        // Les titres chargés d'avance sont sautés eux aussi.
+        if (i + 1 < _entries.length) {
+          _entries.removeRange(i + 1, _entries.length);
+          await player.removeAudioSourceRange(i + 1, player.sequence.length);
+        }
+        _pending = _pending.sublist(index);
+        final at = _entries.length;
+        await _load(_window + 1);
+        if (at < _entries.length) await player.seek(Duration.zero, index: at);
+        unawaited(player.play());
+      });
+
   /// Vide la liste « à suivre ».
   Future<void> clearUpNext({QueueEntry? keep}) => _serial(() => _clearUpNext(keep: keep));
 
@@ -197,29 +251,39 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
     _publish();
   }
 
-  /// Fin de la file : en aléatoire on retire un nouvel ordre (boucle),
-  /// en « tout répéter » on recommence la liste. On allège aussi l'historique.
+  /// Donne au lecteur les [n] titres suivants de [_pending].
+  Future<void> _load(int n) async {
+    final k = min(n, _pending.length);
+    if (k == 0) return;
+    final added = _pending.sublist(0, k).map(_entry).toList();
+    _pending = _pending.sublist(k);
+    _entries.addAll(added);
+    _publish();
+    await player.addAudioSources(added.map(_source).toList());
+  }
+
+  /// Garde quelques dizaines de titres d'avance dans le lecteur.
+  /// Quand toute la liste est passée : en aléatoire on retire un nouvel ordre
+  /// (boucle), en « tout répéter » on recommence la liste. On allège aussi
+  /// l'historique.
   Future<void> _extendIfNeeded() async {
     final i = player.currentIndex;
     if (i == null || _context.isEmpty) return;
-    if (i >= _entries.length - 1) {
-      List<Track>? more;
-      if (_shuffle) {
-        more = _shuffled(_context, notFirst: _entries.last.track);
-      } else if (_repeat == AudioServiceRepeatMode.all || _repeat == AudioServiceRepeatMode.group) {
-        more = _context;
+    final ahead = _entries.length - 1 - i;
+    if (ahead < _lowWater) {
+      if (_pending.isEmpty) {
+        if (_shuffle) {
+          _pending = _shuffled(_context, notFirst: _entries.isEmpty ? null : _entries.last.track);
+        } else if (_repeat == AudioServiceRepeatMode.all || _repeat == AudioServiceRepeatMode.group) {
+          _pending = List.of(_context);
+        }
       }
-      if (more != null) {
-        final added = more.map(_entry).toList();
-        _entries.addAll(added);
-        _publish();
-        await player.addAudioSources(added.map(_source).toList());
-      }
+      await _load(_window);
     }
-    if (i > 300) {
-      _entries.removeRange(0, i - 100);
+    if (i > _history * 3) {
+      _entries.removeRange(0, i - _history);
       _publish();
-      await player.removeAudioSourceRange(0, i - 100);
+      await player.removeAudioSourceRange(0, i - _history);
     }
   }
 
@@ -287,10 +351,11 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
           _entries.removeRange(i + 1, _entries.length);
           await player.removeAudioSourceRange(i + 1, player.sequence.length);
         }
-        final added = [...upNext, ...tail.map(_entry)];
-        _entries.addAll(added);
+        _entries.addAll(upNext);
+        _pending = tail;
         _publish();
-        if (added.isNotEmpty) await player.addAudioSources(added.map(_source).toList());
+        if (upNext.isNotEmpty) await player.addAudioSources(upNext.map(_source).toList());
+        await _load(_window);
         await _extendIfNeeded();
       });
 
