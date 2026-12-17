@@ -24,17 +24,16 @@ class UpdateInfo {
 
   /// Numéro affiché (version.json « version », sinon le numéro interne).
   final int version;
-  final int assetId;
   final String assetName;
-  final int size;
-  const UpdateInfo({required this.build, required this.version, required this.assetId, required this.assetName, required this.size});
+  const UpdateInfo({required this.build, required this.version, required this.assetName});
 }
 
-/// Mise à jour intégrée : lit la release `apk-latest` du dépôt GitHub,
+/// Mise à jour intégrée : lit la release `apk-latest` du dépôt GitHub (public),
 /// compare le numéro de compilation, télécharge puis lance l'installation.
 ///
-/// Dépôt public : rien à configurer. Dépôt privé : coller un jeton GitHub
-/// (fine-grained, accès « Contents: Read-only » au seul dépôt) dans les Réglages.
+/// Aucune clé ni jeton : les fichiers de la release sont lus par leurs liens
+/// publics (github.com/…/releases/download/…), qui ne passent pas par l'API
+/// GitHub et ne sont donc pas limités en nombre de requêtes.
 class UpdateService {
   static const _installer = MethodChannel('platine/installer');
 
@@ -42,66 +41,24 @@ class UpdateService {
   /// Sert au badge des Réglages et au bandeau de notification.
   final ValueNotifier<UpdateInfo?> available = ValueNotifier(null);
 
-  Future<File> _tokenFile() async {
-    final dir = await getApplicationSupportDirectory();
-    return File('${dir.path}${Platform.pathSeparator}github_token');
-  }
-
-  Future<String?> readToken() async {
-    final f = await _tokenFile();
-    if (!await f.exists()) return null;
-    final t = (await f.readAsString()).trim();
-    return t.isEmpty ? null : t;
-  }
-
-  Future<void> saveToken(String? token) async {
-    final f = await _tokenFile();
-    if (token == null || token.trim().isEmpty) {
-      if (await f.exists()) await f.delete();
-    } else {
-      await f.writeAsString(token.trim());
-    }
-  }
-
-  Future<Map<String, String>> _headers({bool binary = false}) async {
-    final token = await readToken();
-    return {
-      'Accept': binary ? 'application/octet-stream' : 'application/vnd.github+json',
-      'User-Agent': 'Platine-app',
-      'Authorization': ?(token != null ? 'Bearer $token' : null),
-    };
-  }
-
   /// Le nom du fichier à installer selon la plateforme.
   String get _assetName => Platform.isWindows ? 'platine-windows.zip' : 'platine.apk';
 
+  Uri _assetUrl(String name) => Uri.parse('https://github.com/$kGithubRepo/releases/download/$kReleaseTag/$name');
+
   /// Renvoie la mise à jour disponible, ou null si l'appli est à jour.
   Future<UpdateInfo?> check() async {
-    final client = HttpClient();
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     try {
-      final req = await client.getUrl(Uri.parse('https://api.github.com/repos/$kGithubRepo/releases/tags/$kReleaseTag'));
-      (await _headers()).forEach(req.headers.set);
-      final res = await req.close();
-      final body = await res.transform(utf8.decoder).join();
-      if (res.statusCode == 404) {
-        throw Exception(await readToken() == null
-            ? 'Dépôt privé ou release introuvable : ajoute un jeton GitHub dans les Réglages.'
-            : 'Release introuvable (vérifie le jeton et le nom du dépôt $kGithubRepo).');
-      }
-      if (res.statusCode == 401) throw Exception('Jeton GitHub refusé.');
-      if (res.statusCode != 200) throw Exception('GitHub a répondu ${res.statusCode}.');
-
-      final json = jsonDecode(body) as Map<String, dynamic>;
-      final assets = (json['assets'] as List).cast<Map<String, dynamic>>();
-
       // Le numéro de compilation est dans version.json, publié avec l'APK.
-      final versionAsset = assets.where((a) => a['name'] == 'version.json').firstOrNull;
-      if (versionAsset == null) throw Exception('version.json absent de la release.');
-      final versionJson = jsonDecode(utf8.decode(await _downloadAsset(client, versionAsset['id'] as int)));
+      final List<int> raw;
+      try {
+        raw = await _download(client, _assetUrl('version.json'));
+      } on _NotFound {
+        throw Exception('Release $kReleaseTag introuvable sur le dépôt $kGithubRepo.');
+      }
+      final versionJson = jsonDecode(utf8.decode(raw)) as Map<String, dynamic>;
       final remoteBuild = (versionJson['build'] as num).toInt();
-
-      final asset = assets.where((a) => a['name'] == _assetName).firstOrNull;
-      if (asset == null) throw Exception('$_assetName absent de la release.');
       if (remoteBuild <= kBuildNumber) {
         available.value = null;
         return null;
@@ -109,32 +66,29 @@ class UpdateService {
       return available.value = UpdateInfo(
         build: remoteBuild,
         version: (versionJson['version'] as num?)?.toInt() ?? remoteBuild,
-        assetId: asset['id'] as int,
-        assetName: asset['name'] as String,
-        size: asset['size'] as int,
+        assetName: _assetName,
       );
     } finally {
       client.close();
     }
   }
 
-  /// Télécharge un fichier de release. GitHub redirige vers un stockage signé :
-  /// on suit la redirection à la main, sans renvoyer le jeton.
-  Future<List<int>> _downloadAsset(HttpClient client, int id, {void Function(double)? onProgress, int total = 0}) async {
-    final req = await client.getUrl(Uri.parse('https://api.github.com/repos/$kGithubRepo/releases/assets/$id'));
-    req.followRedirects = false;
-    (await _headers(binary: true)).forEach(req.headers.set);
-    var res = await req.close();
-    if (res.isRedirect || res.statusCode == 302 || res.statusCode == 301) {
-      final location = res.headers.value(HttpHeaders.locationHeader)!;
+  /// Télécharge un fichier public (GitHub redirige vers son stockage, la
+  /// redirection est suivie automatiquement).
+  Future<List<int>> _download(HttpClient client, Uri url, {void Function(double)? onProgress}) async {
+    final req = await client.getUrl(url);
+    req.headers.set('User-Agent', 'Platine-app');
+    final res = await req.close();
+    if (res.statusCode == 404) {
       await res.drain<void>();
-      final req2 = await client.getUrl(Uri.parse(location));
-      req2.headers.set('User-Agent', 'Platine-app');
-      res = await req2.close();
+      throw _NotFound();
     }
-    if (res.statusCode != 200) throw Exception('Téléchargement refusé (${res.statusCode}).');
+    if (res.statusCode != 200) {
+      await res.drain<void>();
+      throw Exception('GitHub a répondu ${res.statusCode}.');
+    }
     final bytes = <int>[];
-    final expected = res.contentLength > 0 ? res.contentLength : total;
+    final expected = res.contentLength;
     await for (final chunk in res) {
       bytes.addAll(chunk);
       if (expected > 0) onProgress?.call(bytes.length / expected);
@@ -149,7 +103,12 @@ class UpdateService {
   Future<void> downloadAndInstall(UpdateInfo info, {void Function(double)? onProgress}) async {
     final client = HttpClient();
     try {
-      final bytes = await _downloadAsset(client, info.assetId, onProgress: onProgress, total: info.size);
+      final List<int> bytes;
+      try {
+        bytes = await _download(client, _assetUrl(info.assetName), onProgress: onProgress);
+      } on _NotFound {
+        throw Exception('${info.assetName} absent de la release.');
+      }
       if (Platform.isWindows) {
         await _installWindows(bytes);
         return;
@@ -239,6 +198,8 @@ class UpdateService {
     return text.startsWith('ok') ? null : text;
   }
 }
+
+class _NotFound implements Exception {}
 
 /// Script de mise à jour Windows (voir [UpdateService._installWindows]).
 const _windowsScript = r'''

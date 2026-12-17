@@ -133,9 +133,8 @@ l'audio en arrière-plan et les widgets d'écran d'accueil.
 L'appli lit la release `apk-latest` du dépôt (Réglages › Rechercher une mise à jour, et
 vérification discrète au démarrage). Le numéro de version est celui de la compilation GitHub.
 
-- Dépôt **public** : rien à configurer.
-- Dépôt **privé** : créer un jeton *fine-grained* sur GitHub (Settings › Developer settings ›
-  Personal access tokens › Fine-grained), accès au seul dépôt, permission **Contents : Read-only**,
-  puis le coller dans Réglages.
+- Le dépôt est public : aucune clé ni jeton. L'appli lit `version.json`, `platine.apk` et
+  `platine-windows.zip` par leurs liens publics de release, vérifie au démarrage, au retour
+  dans l'appli (après 30 min) et toutes les 3 h, puis propose la mise à jour par un bandeau.
 - Signature : le secret de dépôt `ANDROID_SIGNING_KEYSTORE` (keystore en base64) garantit que
   tous les APK ont la même signature, sinon Android refuse d'installer la mise à jour.
