@@ -31,10 +31,8 @@ class QueueEntry {
 /// - Aléatoire : on tire un ordre où chaque titre passe une fois ; quand
 ///   tout est écouté, on retire un nouvel ordre (une boucle sans répétition).
 ///
-/// Le lecteur ne reçoit qu'une fenêtre de la liste (quelques dizaines de
-/// titres d'avance) : le reste attend dans [_pending] et arrive au fur et à
-/// mesure. Ainsi une bibliothèque de n'importe quelle taille (2 000, 20 000
-/// titres…) est jouée en entier sans charger des milliers de sources.
+/// Toute la liste (mélangée ou non) est donnée au lecteur d'un coup, quelle
+/// que soit sa taille : la file contient tous les titres.
 class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   final AudioPlayer player = AudioPlayer();
   final List<QueueEntry> _entries = [];
@@ -43,8 +41,8 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
   /// La suite de la liste, pas encore donnée au lecteur (dans l'ordre de lecture).
   List<Track> _pending = [];
 
-  /// Titres d'avance donnés au lecteur à chaque fois.
-  static const _window = 30;
+  /// Titres donnés au lecteur à chaque fois : tous.
+  static const _window = 1 << 30;
 
   /// Quand il reste moins de titres d'avance que ça, on recharge.
   static const _lowWater = 8;
@@ -160,10 +158,8 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
           order = [tracks[start], ..._shuffled(rest)];
           first = 0;
         } else {
-          // Un peu d'historique avant le titre choisi, pour « précédent ».
-          final from = max(0, start - _history);
-          order = tracks.sublist(from);
-          first = start - from;
+          order = List.of(tracks);
+          first = start;
         }
         final end = min(order.length, first + 1 + _window);
         _entries.addAll(order.sublist(0, end).map(_entry));
