@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../models/sleeve.dart';
 import '../models/track.dart';
 import 'metadata_service.dart';
+import 'storage_service.dart';
 
 const _audioExtensions = {'mp3', 'mp4', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wav'};
 
@@ -213,6 +214,20 @@ class LibraryService extends ChangeNotifier {
             await _save();
             notifyListeners();
           }
+        }
+        // Morceaux YouTube téléchargés par les anciennes versions dans le dossier privé
+        // de l'appli : déplacés vers Musique/Platine (ils ne comptent plus dans sa taille).
+        final private = (await StorageService.privateMusicDir()).path;
+        var moved = false;
+        for (final t in _tracks.values.where((t) => t.path.startsWith('$private/')).toList()) {
+          final dest = await StorageService.moveToPublicMusic(t.path, artist: t.artist, title: t.title);
+          if (dest == t.path) break; // dossier partagé inaccessible : on réessaiera au prochain lancement
+          t.path = dest;
+          moved = true;
+        }
+        if (moved) {
+          await _save();
+          notifyListeners();
         }
         // Plus aucun morceau ne dépend du cache du sélecteur : on le vide.
         if (!_tracks.values.any((t) => t.path.contains('/cache/file_picker/'))) {
