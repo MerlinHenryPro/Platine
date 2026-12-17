@@ -422,6 +422,32 @@ android {
 ''');
     }
   }
+  _trimPythonHook(gradle);
+}
+
+/// Python de yt-dlp allégé (tool/trim_python.py) juste après la fusion des bibliothèques
+/// natives : ~2 Mo de moins à télécharger, ~9 Mo de moins une fois installé.
+/// Sans python3 sur la machine de build, l'archive reste telle quelle.
+void _trimPythonHook(File gradle) {
+  if (!gradle.existsSync()) return;
+  final g = gradle.readAsStringSync();
+  if (g.contains('trim_python.py')) return;
+  gradle.writeAsStringSync('''$g
+val platineTrimScript = rootProject.projectDir.parentFile.resolve("tool/trim_python.py").absolutePath
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }.configureEach {
+    doLast {
+        outputs.files.asFileTree.matching { include("**/libpython.zip.so") }.files.forEach { lib ->
+            try {
+                val p = ProcessBuilder("python3", platineTrimScript, lib.absolutePath).inheritIO().start()
+                if (p.waitFor() != 0) logger.warn("trim_python.py a échoué : Python non allégé.")
+            } catch (e: Exception) {
+                logger.warn("python3 introuvable : Python non allégé (" + e.message + ")")
+            }
+        }
+    }
+}
+''');
+  stdout.writeln('build.gradle.kts : Python de yt-dlp allégé au build.');
 }
 
 /// Windows : audio_service_win compile avec /await (coroutines « experimental ») que

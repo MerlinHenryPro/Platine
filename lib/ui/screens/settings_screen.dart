@@ -7,11 +7,13 @@ import 'package:provider/provider.dart';
 
 import '../../services/crash_log.dart';
 import '../../services/library_service.dart';
+import '../../services/storage_service.dart';
 import '../../services/taskbar_service.dart';
 import '../../services/update_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import 'metadata_screen.dart';
+import 'player_screen.dart' show kCoverOnlyPref;
 import 'taskbar_settings.dart';
 
 /// Réglages : version, mise à jour et infos des morceaux.
@@ -151,6 +153,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 12),
               Container(
                 decoration: card,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Lecteur', style: theme.display(22)),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: lib.pref<bool>(kCoverOnlyPref) ?? false,
+                      onChanged: (v) => lib.setPref(kCoverOnlyPref, v),
+                      title: Text('Jaquette seule', style: theme.body(15)),
+                      subtitle: Text(
+                        'Affiche la pochette en grand au lieu de la platine ou du radiocassette.',
+                        style: theme.body(13, color: theme.paper.withValues(alpha: 0.6)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                decoration: card,
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -191,6 +214,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (Platform.isWindows) ...[
                 const SizedBox(height: 14),
                 TaskbarSettingsCard(decoration: card),
+              ],
+              if (Platform.isAndroid) ...[
+                const SizedBox(height: 14),
+                StorageCard(decoration: card),
               ],
               if (_crash != null) ...[
                 const SizedBox(height: 14),
@@ -306,6 +333,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Android : ce qui prend de la place dans Platine, et bouton pour vider le cache.
+class StorageCard extends StatefulWidget {
+  final BoxDecoration decoration;
+  const StorageCard({super.key, required this.decoration});
+
+  @override
+  State<StorageCard> createState() => _StorageCardState();
+}
+
+class _StorageCardState extends State<StorageCard> {
+  late Future<List<StorageItem>> _usage = StorageService.usage();
+  bool _clearing = false;
+
+  Future<void> _clear() async {
+    setState(() => _clearing = true);
+    await StorageService.clearCache();
+    if (!mounted) return;
+    setState(() {
+      _clearing = false;
+      _usage = StorageService.usage();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.read<PlatineTheme>();
+    final dim = theme.paper.withValues(alpha: 0.6);
+    return Container(
+      decoration: widget.decoration,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Stockage', style: theme.display(22)),
+          const SizedBox(height: 4),
+          Text(
+            'Ce que Platine garde sur ce téléphone, en plus de l\'appli elle-même (environ 65 Mo).',
+            style: theme.body(14, color: dim),
+          ),
+          const SizedBox(height: 10),
+          FutureBuilder<List<StorageItem>>(
+            future: _usage,
+            builder: (context, snap) {
+              if (!snap.hasData) return const LinearProgressIndicator();
+              return Column(
+                children: [
+                  for (final i in snap.data!)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(i.label,
+                                style: theme.body(15, color: i.outside ? dim : theme.paper)),
+                          ),
+                          Text(i.pretty, style: theme.body(15, color: i.outside ? dim : theme.paper)),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          FilledButton.tonal(
+            onPressed: _clearing ? null : _clear,
+            child: const Text('Vider le cache'),
+          ),
+        ],
       ),
     );
   }

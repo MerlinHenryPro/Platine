@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../models/track.dart';
+import 'storage_service.dart';
 
 /// Un résultat de recherche YouTube.
 /// Une playlist du compte YouTube.
@@ -180,10 +181,16 @@ class YoutubeService {
     final rawAuthor = video?.author ?? hint?.author ?? 'Artiste inconnu';
     final artist = music?.artist ?? rawAuthor.replaceAll(RegExp(r'\s*-\s*Topic$'), '');
     final rawTitle = video?.title ?? hint?.title ?? videoId;
+    final title = music?.song ?? _cleanTitle(rawTitle, artist);
+    // Android : rangé dans Musique/Platine, hors du dossier privé de l'appli
+    // (sinon chaque morceau grossit la taille de Platine dans les réglages du téléphone).
+    if (Platform.isAndroid) {
+      path = await StorageService.moveToPublicMusic(path, artist: artist, title: title);
+    }
     return Track(
       id: 'yt-$videoId',
       path: path,
-      title: music?.song ?? _cleanTitle(rawTitle, artist),
+      title: title,
       artist: artist,
       album: music?.album, // sans album => rangé en cassette
       durationMs: (video?.duration ?? hint?.duration)?.inMilliseconds ?? 0,

@@ -8,10 +8,12 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../services/audio_handler.dart';
+import '../../services/library_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import '../widgets/sticker.dart';
 import '../widgets/cassette_deck.dart';
+import '../widgets/cover_deck.dart';
 import '../widgets/scrubber.dart';
 import '../widgets/vinyl_disc.dart';
 import '../widgets/track_tile.dart' show formatDuration;
@@ -64,19 +66,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final audio = context.read<PlatineAudioHandler>();
     final size = MediaQuery.sizeOf(context);
     final wide = size.width > size.height * 1.1;
+    // Mode « jaquette seule » : réglage gardé d'une session à l'autre.
+    final coverOnly = context.select<LibraryService, bool>((l) => l.pref<bool>(kCoverOnlyPref) ?? false);
 
     return StreamBuilder<MediaItem?>(
       stream: audio.mediaItem,
       initialData: audio.mediaItem.value,
       builder: (context, _) {
         final cassette = _cassetteForced ?? (audio.currentTrack?.isLoose ?? false);
-        final deck = cassette ? const CassetteDeck() : const Turntable();
-        return _scaffold(context, theme, wide, deck, cassette);
+        final deck = coverOnly
+            ? const CoverDeck()
+            : cassette
+                ? const CassetteDeck()
+                : const Turntable();
+        return _scaffold(context, theme, wide, deck, cassette, coverOnly);
       },
     );
   }
 
-  Widget _scaffold(BuildContext context, PlatineTheme theme, bool wide, Widget deck, bool cassette) {
+  Widget _scaffold(BuildContext context, PlatineTheme theme, bool wide, Widget deck, bool cassette, bool coverOnly) {
     return Scaffold(
       body: BrickWall(
         theme: theme,
@@ -92,10 +100,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   const Spacer(),
                   Sticker('En lecture', theme: theme, size: 18),
                   const Spacer(),
-                  IconButton(
-                    tooltip: cassette ? 'Passer au vinyle' : 'Passer à la cassette',
-                    icon: Icon(cassette ? Icons.album_rounded : Icons.radio_rounded, color: theme.paper),
-                    onPressed: () => setState(() => _cassetteForced = !cassette),
+                  _ViewMenu(
+                    theme: theme,
+                    current: coverOnly ? _View.cover : (cassette ? _View.cassette : _View.vinyl),
+                    onSelected: (v) {
+                      final lib = context.read<LibraryService>();
+                      if (v == _View.cover) {
+                        lib.setPref(kCoverOnlyPref, true);
+                        return;
+                      }
+                      if (coverOnly) lib.setPref(kCoverOnlyPref, false);
+                      setState(() => _cassetteForced = v == _View.cassette);
+                    },
                   ),
                   IconButton(
                     tooltip: 'Paroles',
@@ -157,6 +173,49 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Clé de préférence du mode « jaquette seule » (aussi dans Réglages).
+const String kCoverOnlyPref = 'coverOnly';
+
+enum _View { vinyl, cassette, cover }
+
+/// Choix de l'affichage du lecteur : vinyle, cassette ou jaquette seule.
+class _ViewMenu extends StatelessWidget {
+  final PlatineTheme theme;
+  final _View current;
+  final ValueChanged<_View> onSelected;
+  const _ViewMenu({required this.theme, required this.current, required this.onSelected});
+
+  static const _labels = {
+    _View.vinyl: ('Vinyle', Icons.album_rounded),
+    _View.cassette: ('Cassette', Icons.radio_rounded),
+    _View.cover: ('Jaquette seule', Icons.image_outlined),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<_View>(
+      tooltip: 'Affichage du lecteur',
+      icon: Icon(_labels[current]!.$2, color: theme.paper),
+      initialValue: current,
+      onSelected: onSelected,
+      itemBuilder: (_) => [
+        for (final v in _View.values)
+          PopupMenuItem(
+            value: v,
+            child: Row(
+              children: [
+                Icon(_labels[v]!.$2, size: 20),
+                const SizedBox(width: 12),
+                Expanded(child: Text(_labels[v]!.$1)),
+                if (v == current) const Icon(Icons.check_rounded, size: 18),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
