@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../services/crash_log.dart';
 import '../../services/library_service.dart';
+import '../../services/storage_service.dart';
 import '../../services/taskbar_service.dart';
 import '../../services/update_service.dart';
 import '../../theme/platine_theme.dart';
@@ -192,6 +193,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 14),
                 TaskbarSettingsCard(decoration: card),
               ],
+              if (Platform.isAndroid) ...[
+                const SizedBox(height: 14),
+                StorageCard(decoration: card),
+              ],
               if (_crash != null) ...[
                 const SizedBox(height: 14),
                 Container(
@@ -306,6 +311,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Android : ce qui prend de la place dans Platine, et bouton pour vider le cache.
+class StorageCard extends StatefulWidget {
+  final BoxDecoration decoration;
+  const StorageCard({super.key, required this.decoration});
+
+  @override
+  State<StorageCard> createState() => _StorageCardState();
+}
+
+class _StorageCardState extends State<StorageCard> {
+  late Future<List<StorageItem>> _usage = StorageService.usage();
+  bool _clearing = false;
+
+  Future<void> _clear() async {
+    setState(() => _clearing = true);
+    await StorageService.clearCache();
+    if (!mounted) return;
+    setState(() {
+      _clearing = false;
+      _usage = StorageService.usage();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.read<PlatineTheme>();
+    final dim = theme.paper.withValues(alpha: 0.6);
+    return Container(
+      decoration: widget.decoration,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Stockage', style: theme.display(22)),
+          const SizedBox(height: 4),
+          Text(
+            'Ce que Platine garde sur ce téléphone, en plus de l\'appli elle-même (environ 65 Mo).',
+            style: theme.body(14, color: dim),
+          ),
+          const SizedBox(height: 10),
+          FutureBuilder<List<StorageItem>>(
+            future: _usage,
+            builder: (context, snap) {
+              if (!snap.hasData) return const LinearProgressIndicator();
+              return Column(
+                children: [
+                  for (final i in snap.data!)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(i.label,
+                                style: theme.body(15, color: i.outside ? dim : theme.paper)),
+                          ),
+                          Text(i.pretty, style: theme.body(15, color: i.outside ? dim : theme.paper)),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          FilledButton.tonal(
+            onPressed: _clearing ? null : _clear,
+            child: const Text('Vider le cache'),
+          ),
+        ],
       ),
     );
   }

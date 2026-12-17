@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import 'services/audio_handler.dart';
 import 'services/crash_log.dart';
 import 'services/library_service.dart';
+import 'services/storage_service.dart';
 import 'services/sync_service.dart';
 import 'services/taskbar_service.dart';
 import 'services/home_widget_service.dart';
@@ -41,6 +42,8 @@ Future<void> main() async {
   await library.init();
   // Copies du sélecteur et pochettes inutiles : rangées en arrière-plan.
   unawaited(library.tidyStorage());
+  // APK de mise à jour resté dans le cache après l'installation.
+  unawaited(StorageService.removeLeftoverUpdate());
   // Synchro PC/mobile : serveur local + découverte des autres appareils.
   // Une erreur ici ne doit jamais empêcher l'appli de s'afficher (écran noir).
   final sync = SyncService(library: library, audio: audio);
