@@ -13,6 +13,7 @@ import '../../services/update_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import 'metadata_screen.dart';
+import 'player_screen.dart' show kCoverOnlyPref;
 import 'taskbar_settings.dart';
 
 /// Réglages : version, mise à jour et infos des morceaux.
@@ -148,6 +149,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   Text('Réglages', style: theme.display(28)),
                 ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                decoration: card,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Lecteur', style: theme.display(22)),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: lib.pref<bool>(kCoverOnlyPref) ?? false,
+                      onChanged: (v) => lib.setPref(kCoverOnlyPref, v),
+                      title: Text('Jaquette seule', style: theme.body(15)),
+                      subtitle: Text(
+                        'Affiche la pochette en grand au lieu de la platine ou du radiocassette.',
+                        style: theme.body(13, color: theme.paper.withValues(alpha: 0.6)),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 12),
               Container(
