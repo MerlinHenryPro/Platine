@@ -14,7 +14,7 @@ import '../widgets/brick_wall.dart';
 import 'metadata_screen.dart';
 import 'taskbar_settings.dart';
 
-/// Réglages : version, jeton GitHub (dépôt privé), mise à jour et infos des morceaux.
+/// Réglages : version, mise à jour et infos des morceaux.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -25,7 +25,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final _token = TextEditingController();
   String? _status;
   String? _crash;
   UpdateInfo? _update;
@@ -51,15 +50,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     CrashLog.read().then((c) {
       if (mounted) setState(() => _crash = c);
     });
-    context.read<UpdateService>().readToken().then((t) {
-      if (mounted && t != null) _token.text = t;
-    });
-  }
-
-  @override
-  void dispose() {
-    _token.dispose();
-    super.dispose();
   }
 
   Future<void> _check() async {
@@ -70,7 +60,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _update = null;
     });
     try {
-      await updates.saveToken(_token.text);
       final u = await updates.check();
       setState(() {
         _update = u;
@@ -171,17 +160,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Text(
                       'Version installée : $installedVersionLabel  ·  dépôt $kGithubRepo',
                       style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _token,
-                      obscureText: true,
-                      style: theme.body(16),
-                      decoration: InputDecoration(
-                        labelText: 'Jeton GitHub (seulement si le dépôt est privé)',
-                        labelStyle: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
-                        border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
-                      ),
                     ),
                     const SizedBox(height: 14),
                     Wrap(
@@ -398,7 +376,7 @@ class _UpdateCheckerState extends State<UpdateChecker> with WidgetsBindingObserv
         ],
       ));
     } catch (_) {
-      // Pas de réseau ou dépôt privé sans jeton : pas de notification.
+      // Pas de réseau : pas de notification.
     }
   }
 
