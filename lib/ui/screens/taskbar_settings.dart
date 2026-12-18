@@ -54,7 +54,7 @@ class TaskbarSettingsCard extends StatelessWidget {
               value: tb.widgetEnabled,
               onChanged: (v) => tb.setWidgetEnabled(v),
               title: Text('Afficher le widget dans la barre', style: theme.body(15)),
-              subtitle: Text('Sinon, seulement l\'icône de notification', style: muted),
+              subtitle: Text('Sinon, seulement l\'icône de notification (gardé après un redémarrage)', style: muted),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
