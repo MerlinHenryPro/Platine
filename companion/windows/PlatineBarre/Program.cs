@@ -104,10 +104,14 @@ namespace PlatineBarre
             m.Items.Add(new ToolStripMenuItem("Ouvrir Platine", null, (s, e) => OpenPlatine()) { Font = new Font(SystemFonts.MenuFont, FontStyle.Bold) });
             m.Items.Add(new ToolStripMenuItem("Panneau de lecture", null, (s, e) => ToggleFlyout(fromTray: true)));
             m.Items.Add(new ToolStripSeparator());
-            _miWidget = new ToolStripMenuItem("Widget dans la barre des tâches", null, (s, e) =>
+            // Réglage gardé dans le registre : le widget reste masqué après un redémarrage du PC.
+            _miWidget = new ToolStripMenuItem("Afficher le widget dans la barre", null, (s, e) =>
             {
                 Settings.WidgetEnabled = !Settings.WidgetEnabled;
                 Watchdog();
+                if (!Settings.WidgetEnabled)
+                    _tray.ShowBalloonTip(4000, "Widget masqué",
+                        "Il le restera, même après un redémarrage. Clic droit sur l'icône vinyle pour le réafficher.", ToolTipIcon.None);
             });
             var pos = new ToolStripMenuItem("Position du widget");
             _miRight = new ToolStripMenuItem("À côté de l'horloge", null, (s, e) => { Settings.Position = "right"; Watchdog(); });
@@ -121,7 +125,13 @@ namespace PlatineBarre
             m.Items.Add(_miViz);
             m.Items.Add(_miStartup);
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(new ToolStripMenuItem("Quitter le widget", null, (s, e) => ExitThread()));
+            // Quitter depuis le menu = on ne le relance plus (ni au démarrage de Windows, ni à
+            // l'ouverture de Platine) jusqu'à ce qu'on le réactive dans Platine > Réglages.
+            m.Items.Add(new ToolStripMenuItem("Quitter (ne plus lancer au démarrage)", null, (s, e) =>
+            {
+                Settings.StartWithWindows = false;
+                ExitThread();
+            }));
             m.Opening += (s, e) =>
             {
                 _miWidget.Checked = Settings.WidgetEnabled;
