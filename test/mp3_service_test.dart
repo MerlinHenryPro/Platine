@@ -7,6 +7,7 @@ import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:platine/services/mp3_service.dart';
+import 'package:platine/services/storage_service.dart';
 
 bool _hasLame() {
   try {
@@ -42,6 +43,22 @@ void main() {
     expect(Mp3Service.bitrateFor(null), 192);
     expect(Mp3Service.bitrateFor(129), 192);
     expect(Mp3Service.bitrateFor(256), 320);
+  });
+
+  test('choix de format enregistré', () {
+    expect('${OutputFormat.parse('mp3:320')}', 'mp3:320');
+    expect('${OutputFormat.parse('flac')}', 'flac');
+    expect('${OutputFormat.parse('mp3:999')}', 'mp3');
+    expect('${OutputFormat.parse(null)}', 'mp3');
+    expect('${OutputFormat.parse('exe')}', 'mp3');
+  });
+
+  test('fichier nommé d\'après le titre, sans écraser', () async {
+    File('${dir.path}/dQw4w9WgXcQ.mp3').writeAsStringSync('a');
+    File('${dir.path}/AC_DC - Où _.mp3').writeAsStringSync('b');
+    final p = await StorageService.renameToTitle('${dir.path}/dQw4w9WgXcQ.mp3', artist: 'AC/DC', title: 'Où ?');
+    expect(p, '${dir.path}/AC_DC - Où _ (2).mp3');
+    expect(File(p).readAsStringSync(), 'a');
   });
 
   // Chemin Android : blocs PCM (de tailles inégales) -> LAME.
@@ -89,6 +106,30 @@ void main() {
       expect(progress.last, closeTo(1, 0.05));
       updateMetadata(File(path), (m) => m.setTitle('Été'));
       expect(readMetadata(File(path)).title, 'Été');
+    });
+
+    for (final (format, codec) in const [
+      (OutputFormat('mp3', 320), 'mp3'),
+      (OutputFormat('opus', 128), 'opus'),
+      (OutputFormat('flac'), 'flac'),
+      (OutputFormat('wav'), 'pcm_s16le'),
+    ]) {
+      test('convertit en $format', () async {
+        final src = File('${dir.path}/abc.m4a');
+        Process.runSync('ffmpeg', ['-f', 'lavfi', '-i', 'sine=440:duration=8', '-c:a', 'aac', src.path]);
+        final path = await Mp3Service().convert(src.path, format: format);
+        expect(path, '${dir.path}/abc.${format.ext}');
+        final info = '${Process.runSync('ffmpeg', ['-hide_banner', '-i', path]).stderr}';
+        expect(info, contains('Audio: $codec'));
+        expect(info, contains('Duration: 00:00:08.0'));
+        if (format.ext == 'mp3') expect(info, contains('320 kb/s'));
+      });
+    }
+
+    test('m4a : le fichier de YouTube est gardé tel quel', () async {
+      final src = File('${dir.path}/abc.m4a')..writeAsBytesSync([1, 2, 3]);
+      expect(await Mp3Service().convert(src.path, format: const OutputFormat('m4a')), src.path);
+      expect(src.readAsBytesSync(), [1, 2, 3]);
     });
 
     test('garde l\'original si la conversion échoue', () async {

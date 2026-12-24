@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/track.dart';
 import 'library_service.dart';
+import 'mp3_service.dart';
 import 'youtube_service.dart';
 
 /// Un morceau à importer, venu d'une playlist YouTube, Spotify ou Deezer.
@@ -45,15 +46,17 @@ class ImportJob {
   final String name;
   final String source;
   final List<ImportedTrack> tracks;
+  final OutputFormat format;
   int index = 0;
   int added = 0;
   int alreadyHad = 0;
+  int unconverted = 0; // gardés dans le format de YouTube, la conversion ayant échoué
   final List<String> failures = [];
   String? current;
   double currentProgress = 0;
   bool cancelled = false;
   bool finished = false;
-  ImportJob({required this.name, required this.source, required this.tracks});
+  ImportJob({required this.name, required this.source, required this.tracks, this.format = OutputFormat.mp3});
 
   double get progress => tracks.isEmpty ? 1 : (index + currentProgress) / tracks.length;
 }
@@ -461,7 +464,7 @@ class ImportService extends ChangeNotifier {
             track = library.byId('yt-$ytId');
           }
           if (track == null) {
-            track = await youtube.download(ytId, hint: hint, onProgress: (p) {
+            track = await youtube.download(ytId, hint: hint, format: job.format, onProgress: (p) {
               job.currentProgress = p.clamp(0, 1);
               notifyListeners();
             });
@@ -474,6 +477,7 @@ class ImportService extends ChangeNotifier {
             }
             await library.addTrack(track);
             job.added++;
+            if (!job.format.matches(track.path)) job.unconverted++;
           } else {
             job.alreadyHad++;
           }

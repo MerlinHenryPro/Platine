@@ -9,6 +9,7 @@ import '../../services/import_service.dart';
 import '../../services/youtube_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
+import '../widgets/format_sheet.dart';
 import 'youtube_login_screen.dart';
 
 const _card = Color(0xFF221A16);
@@ -311,7 +312,9 @@ class _ImportScreenState extends State<ImportScreen> {
       ),
     );
     if (go != true || !mounted) return;
-    context.read<ImportService>().enqueue(ImportJob(name: name, source: source, tracks: tracks));
+    final format = await pickDownloadFormat(context, name);
+    if (format == null || !mounted) return;
+    context.read<ImportService>().enqueue(ImportJob(name: name, source: source, tracks: tracks, format: format));
     _snack('Import lancé : tu peux continuer à écouter pendant ce temps.');
   }
 
@@ -457,6 +460,7 @@ class _JobCard extends StatelessWidget {
     final summary = [
       '${job.added} téléchargés',
       if (job.alreadyHad > 0) '${job.alreadyHad} déjà là',
+      if (job.unconverted > 0) '${job.unconverted} gardés au format d\'origine (conversion impossible)',
       if (job.failures.isNotEmpty) '${job.failures.length} introuvables',
     ].join(' · ');
     return Container(

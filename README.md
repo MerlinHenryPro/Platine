@@ -117,8 +117,9 @@ l'audio en arrière-plan et les widgets d'écran d'accueil.
   récupéré automatiquement au premier usage depuis ses publications GitHub officielles et
   se met à jour via le bouton en haut de l'écran ; sur mobile (ou si yt-dlp échoue),
   youtube_explode_dart prend le relais. YouTube ne fournit pas de MP3 : le flux
-  d'origine (m4a) est converti après le téléchargement, à 192 kbps (320 si la source dépasse
-  170 kbps). Sur PC, ffmpeg est récupéré au premier usage (~30 Mo) ; sur Android, le décodeur
+  d'origine (m4a) est converti après le téléchargement, au format et au débit demandés
+  (MP3 par défaut, en automatique : 192 kbps, 320 si la source dépasse 170 kbps ; M4A = fichier
+  d'origine ; Opus, FLAC et WAV sur PC). Sur PC, ffmpeg est récupéré au premier usage (~30 Mo) ; sur Android, le décodeur
   du téléphone et LAME s'en chargent. Si la conversion échoue, le m4a est gardé. Les morceaux vont dans `Musique/Platine` sur PC.
   Un morceau sans album YouTube devient une cassette.
 - Reste à faire : connexion au compte YouTube Music et lecture en streaming, import de

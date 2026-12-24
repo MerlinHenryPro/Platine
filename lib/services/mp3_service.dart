@@ -9,7 +9,43 @@ import 'package:flutter/services.dart';
 import 'package:flutter_lame/flutter_lame.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Conversion en MP3 des morceaux téléchargés (YouTube ne fournit que du M4A ou de l'Opus).
+/// Format de sortie choisi pour un fichier audio.
+class OutputFormat {
+  /// Extension du fichier : mp3, m4a, opus, flac ou wav.
+  final String ext;
+
+  /// Débit en kbps ; null = automatique (ou sans objet : flac, wav).
+  final int? kbps;
+  const OutputFormat(this.ext, [this.kbps]);
+
+  static const mp3 = OutputFormat('mp3');
+
+  /// Débits proposés pour les formats où il se choisit.
+  static const bitrates = {
+    'mp3': [128, 192, 256, 320],
+    'opus': [96, 128, 160, 192],
+  };
+
+  /// Formats de téléchargement possibles sur cet appareil. m4a = fichier de YouTube tel quel.
+  /// Sans ffmpeg (Android), seul l'encodeur MP3 est disponible.
+  static List<String> get available =>
+      Platform.isAndroid ? const ['mp3', 'm4a'] : const ['mp3', 'm4a', 'opus', 'flac', 'wav'];
+
+  /// Relit un choix enregistré (« mp3:320 ») ; MP3 automatique s'il n'est plus valable.
+  static OutputFormat parse(String? s) {
+    final p = (s ?? '').split(':');
+    if (!available.contains(p.first)) return mp3;
+    final k = p.length > 1 ? int.tryParse(p[1]) : null;
+    return OutputFormat(p.first, (bitrates[p.first] ?? const []).contains(k) ? k : null);
+  }
+
+  @override
+  String toString() => kbps == null ? ext : '$ext:$kbps';
+
+  bool matches(String path) => path.toLowerCase().endsWith('.$ext');
+}
+
+/// Conversion des morceaux téléchargés (YouTube ne fournit que du M4A ou de l'Opus).
 ///
 /// - PC : ffmpeg, celui du système s'il existe, sinon récupéré au premier usage
 ///   (~30 Mo) dans le dossier de l'appli, à côté de yt-dlp.
@@ -24,20 +60,22 @@ class Mp3Service {
     'linux-x64': 'bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa',
   };
 
-  /// Convertit [path] en MP3 dans le même dossier, supprime l'original et renvoie le
+  /// Convertit [path] au [format] voulu (MP3 par défaut) dans le même dossier, supprime l'original et renvoie le
   /// nouveau chemin. En cas d'échec, une exception est levée et l'original est intact.
   /// [duration] : durée connue, utilisée quand le fichier ne l'indique pas.
-  Future<String> convert(String path, {Duration? duration, void Function(double)? onProgress}) async {
-    if (path.toLowerCase().endsWith('.mp3')) return path;
-    final target = '${path.replaceFirst(RegExp(r'\.[^./\\]+$'), '')}.mp3';
+  Future<String> convert(String path,
+      {OutputFormat format = OutputFormat.mp3, Duration? duration, void Function(double)? onProgress}) async {
+    if (format.matches(path)) return path;
+    final target = '${path.replaceFirst(RegExp(r'\.[^./\\]+$'), '')}.${format.ext}';
     final part = File('$target.part');
     try {
       if (Platform.isAndroid) {
-        await _convertAndroid(path, part, duration, onProgress);
+        if (format.ext != 'mp3') throw Exception('format ${format.ext} indisponible sur Android');
+        await _convertAndroid(path, part, format, duration, onProgress);
       } else {
-        await _convertFfmpeg(path, part, onProgress);
+        await _convertFfmpeg(path, part, format, onProgress);
       }
-      if (await part.length() == 0) throw Exception('fichier MP3 vide');
+      if (await part.length() == 0) throw Exception('fichier converti vide');
       await part.rename(target);
     } catch (_) {
       if (await part.exists()) await part.delete();
@@ -57,7 +95,7 @@ class Mp3Service {
 
   // ---------- Android ----------
 
-  Future<void> _convertAndroid(String path, File out, Duration? duration, void Function(double)? onProgress) async {
+  Future<void> _convertAndroid(String path, File out, OutputFormat format, Duration? duration, void Function(double)? onProgress) async {
     final info = (await _pcm.invokeMapMethod<String, Object?>('open', {'path': path}))!;
     final id = info['id'];
     try {
@@ -71,7 +109,7 @@ class Mp3Service {
         out,
         rate: rate,
         channels: channels,
-        bitrate: bitrateFor(kbps?.round()),
+        bitrate: format.kbps ?? bitrateFor(kbps?.round()),
         onFrames: (n) {
           if (seconds > 0) onProgress?.call((n / rate / seconds).clamp(0, 1).toDouble());
         },
@@ -139,7 +177,7 @@ class Mp3Service {
 
   // ---------- PC ----------
 
-  Future<void> _convertFfmpeg(String path, File out, void Function(double)? onProgress) async {
+  Future<void> _convertFfmpeg(String path, File out, OutputFormat format, void Function(double)? onProgress) async {
     final ffmpeg = await (_ffmpeg ??= _findFfmpeg().onError((Object e, StackTrace s) {
       _ffmpeg = null; // réessaiera au prochain morceau
       return Future<String>.error(e, s);
@@ -150,14 +188,22 @@ class Mp3Service {
     final d = RegExp(r'Duration: (\d+):(\d+):([\d.]+).*?bitrate: (\d+)').firstMatch('${probe.stderr}');
     final seconds = d == null ? 0.0 : int.parse(d[1]!) * 3600 + int.parse(d[2]!) * 60 + double.parse(d[3]!);
 
+    final kbps = format.kbps ?? bitrateFor(d == null ? null : int.parse(d[4]!));
+    final codec = switch (format.ext) {
+      'mp3' => ['-c:a', 'libmp3lame', '-b:a', '${kbps}k', '-id3v2_version', '3', '-f', 'mp3'],
+      'm4a' => ['-c:a', 'aac', '-b:a', '${kbps}k', '-f', 'ipod'],
+      'opus' => ['-c:a', 'libopus', '-b:a', '${format.kbps ?? 160}k', '-f', 'opus'],
+      'flac' => ['-c:a', 'flac', '-sample_fmt', 's16', '-f', 'flac'],
+      'wav' => ['-c:a', 'pcm_s16le', '-f', 'wav'],
+      _ => throw Exception('format ${format.ext} non pris en charge'),
+    };
     final proc = await Process.start(ffmpeg, [
       '-hide_banner', '-loglevel', 'error', '-nostdin', '-xerror', '-y',
       '-i', path,
       '-map', '0:a:0', '-map_metadata', '-1',
-      '-c:a', 'libmp3lame', '-b:a', '${bitrateFor(d == null ? null : int.parse(d[4]!))}k', '-ac', '2',
-      '-id3v2_version', '3',
+      '-ac', '2',
       '-progress', 'pipe:1', '-nostats',
-      '-f', 'mp3', out.path,
+      ...codec, out.path,
     ]);
     const text = Utf8Decoder(allowMalformed: true);
     final errors = proc.stderr.transform(text).join();
