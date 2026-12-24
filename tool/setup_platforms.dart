@@ -227,6 +227,10 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
 
+        // Décodage audio par le téléphone, pour convertir les téléchargements en MP3.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "platine/pcm")
+            .setMethodCallHandler { call, result -> PlatinePcm.handle(call, result) }
+
         // yt-dlp embarqué (youtubedl-android) : téléchargement YouTube fiable sur Android.
         val ytdlp = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "platine/ytdlp")
         ytdlp.setMethodCallHandler { call, result ->
@@ -360,6 +364,7 @@ class MainActivity : AudioServiceActivity() {
     stdout.writeln('MainActivity.kt écrit.');
     File('${kt.parent.path}/PlatineWidget.kt').writeAsStringSync(_widgetKotlin.replaceAll('__PKG__', pkg));
     File('${kt.parent.path}/PlatineKeepAlive.kt').writeAsStringSync(_keepAliveKotlin.replaceAll('__PKG__', pkg));
+    File('${kt.parent.path}/PlatinePcm.kt').writeAsStringSync(_pcmKotlin.replaceAll('__PKG__', pkg));
     _androidWidget(manifest, pkg);
   }
 
@@ -1085,6 +1090,159 @@ class PlatineKeepAlive : Service() {
         wifiLock = null
         wakeLock = null
         super.onDestroy()
+    }
+}
+''';
+
+/// Décodage d'un fichier audio en PCM 16 bits, lu par blocs depuis Dart (Mp3Service).
+const _pcmKotlin = r'''package __PKG__
+
+import android.media.AudioFormat
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.os.Handler
+import android.os.Looper
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Canal « platine/pcm » : open(path) -> infos, read(id) -> bloc PCM (vide = fin), close(id). */
+object PlatinePcm {
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+    private val open = ConcurrentHashMap<Int, PcmDecoder>()
+    private val ids = AtomicInteger()
+
+    fun handle(call: MethodCall, result: MethodChannel.Result) {
+        worker.execute {
+            try {
+                val value: Any? = when (call.method) {
+                    "open" -> {
+                        val d = PcmDecoder(call.argument<String>("path")!!)
+                        val id = ids.incrementAndGet()
+                        open[id] = d
+                        mapOf("id" to id, "rate" to d.rate, "channels" to d.channels, "durationUs" to d.durationUs)
+                    }
+                    "read" -> open[call.argument<Int>("id")!!]!!.read()
+                    "close" -> {
+                        open.remove(call.argument<Int>("id")!!)?.close()
+                        null
+                    }
+                    else -> throw IllegalArgumentException(call.method)
+                }
+                main.post { result.success(value) }
+            } catch (e: Throwable) {
+                main.post { result.error("PCM", e.message ?: e.javaClass.simpleName, null) }
+            }
+        }
+    }
+}
+
+class PcmDecoder(path: String) {
+    private val extractor = MediaExtractor()
+    private var codec: MediaCodec? = null
+    private val info = MediaCodec.BufferInfo()
+    private var inputDone = false
+    private var outputDone = false
+    private var first: ByteArray? = null
+
+    // Lus sur le décodeur et non sur le fichier : le HE-AAC annonce la moitié du taux réel.
+    var rate = 0
+        private set
+    var channels = 0
+        private set
+    var durationUs = 0L
+        private set
+
+    init {
+        try {
+            extractor.setDataSource(path)
+            val track = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: throw IllegalStateException("Aucune piste audio")
+            extractor.selectTrack(track)
+            val format = extractor.getTrackFormat(track)
+            if (format.containsKey(MediaFormat.KEY_DURATION)) durationUs = format.getLong(MediaFormat.KEY_DURATION)
+            val c = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+            codec = c
+            c.configure(format, null, null, 0)
+            c.start()
+            first = read()
+            if (rate == 0) throw IllegalStateException("Décodage impossible")
+        } catch (e: Throwable) {
+            close()
+            throw e
+        }
+    }
+
+    /** Prochain bloc PCM 16 bits entrelacé, vide à la fin du morceau. */
+    fun read(): ByteArray {
+        first?.let { first = null; return it }
+        val c = codec!!
+        val out = ByteArrayOutputStream(BLOCK + 16384)
+        var idle = 0
+        while (!outputDone && out.size() < BLOCK) {
+            if (!inputDone) {
+                val i = c.dequeueInputBuffer(0)
+                if (i >= 0) {
+                    val size = extractor.readSampleData(c.getInputBuffer(i)!!, 0)
+                    if (size < 0) {
+                        c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        c.queueInputBuffer(i, 0, size, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+            val o = c.dequeueOutputBuffer(info, 10_000)
+            if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                setFormat(c.outputFormat)
+            } else if (o >= 0) {
+                if (info.size > 0) {
+                    if (rate == 0) setFormat(c.outputFormat)
+                    val b = c.getOutputBuffer(o)!!
+                    b.position(info.offset)
+                    b.limit(info.offset + info.size)
+                    val chunk = ByteArray(info.size)
+                    b.get(chunk)
+                    out.write(chunk)
+                }
+                c.releaseOutputBuffer(o, false)
+                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                idle = 0
+            } else if (++idle > 1000) {
+                throw IllegalStateException("Le décodeur ne répond plus")
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun setFormat(f: MediaFormat) {
+        val r = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        val n = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        if (rate != 0 && (r != rate || n != channels)) throw IllegalStateException("Format audio variable")
+        if (f.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
+            f.getInteger(MediaFormat.KEY_PCM_ENCODING) != AudioFormat.ENCODING_PCM_16BIT) {
+            throw IllegalStateException("Son décodé dans un format inattendu")
+        }
+        rate = r
+        channels = n
+    }
+
+    fun close() {
+        try { codec?.stop() } catch (_: Throwable) {}
+        codec?.release()
+        codec = null
+        extractor.release()
+    }
+
+    private companion object {
+        const val BLOCK = 256 * 1024
     }
 }
 ''';

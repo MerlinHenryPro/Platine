@@ -66,9 +66,10 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
       });
       await lib.addTrack(track);
       messenger.showSnackBar(SnackBar(
-        content: Text(track.isLoose
-            ? '« ${track.title} » rangé dans le carton à cassettes'
-            : '« ${track.title} » rangé dans l\'album ${track.album}'),
+        content: Text((track.isLoose
+                ? '« ${track.title} » rangé dans le carton à cassettes'
+                : '« ${track.title} » rangé dans l\'album ${track.album}') +
+            (track.path.endsWith('.mp3') ? '' : ' (conversion en MP3 impossible, format d\'origine gardé)')),
       ));
     } catch (e) {
       if (mounted) setState(() => _failed.add(r.id));
