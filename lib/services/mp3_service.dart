@@ -178,10 +178,7 @@ class Mp3Service {
   // ---------- PC ----------
 
   Future<void> _convertFfmpeg(String path, File out, OutputFormat format, void Function(double)? onProgress) async {
-    final ffmpeg = await (_ffmpeg ??= _findFfmpeg().onError((Object e, StackTrace s) {
-      _ffmpeg = null; // réessaiera au prochain morceau
-      return Future<String>.error(e, s);
-    }));
+    final ffmpeg = await ffmpegPath();
 
     // Sans fichier de sortie, ffmpeg affiche les infos du fichier puis s'arrête (code 1, normal).
     final probe = await Process.run(ffmpeg, ['-hide_banner', '-i', path], stderrEncoding: const Utf8Codec(allowMalformed: true));
@@ -217,14 +214,20 @@ class Mp3Service {
 
   static Future<String>? _ffmpeg;
 
-  Future<String> _findFfmpeg() async {
+  /// Chemin de ffmpeg sur PC (récupéré au premier usage s'il est absent).
+  static Future<String> ffmpegPath() => _ffmpeg ??= _findFfmpeg().onError((Object e, StackTrace s) {
+    _ffmpeg = null; // réessaiera au prochain morceau
+    return Future<String>.error(e, s);
+  });
+
+  static Future<String> _findFfmpeg() async {
     final support = await getApplicationSupportDirectory();
     final sep = Platform.pathSeparator;
     final bin = File('${support.path}${sep}bin$sep${Platform.isWindows ? 'ffmpeg.exe' : 'ffmpeg'}');
     if (await bin.exists()) return bin.path;
     try {
       final r = await Process.run('ffmpeg', ['-hide_banner', '-encoders']);
-      if (r.exitCode == 0 && '${r.stdout}'.contains('libmp3lame')) return 'ffmpeg';
+      if (r.exitCode == 0 && ['libmp3lame', 'libvorbis', 'libopus'].every('${r.stdout}'.contains)) return 'ffmpeg';
     } on ProcessException {
       // pas de ffmpeg sur ce PC
     }

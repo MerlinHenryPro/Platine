@@ -9,6 +9,7 @@ import '../../theme/platine_theme.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/track_tile.dart';
 import 'artist_screen.dart';
+import 'convert_screen.dart';
 import 'lyrics_screen.dart';
 import 'metadata_screen.dart';
 import 'sleeve_screen.dart';
@@ -117,6 +118,13 @@ Future<void> showTrackActions(BuildContext context, Track t, {TrackContext? from
                 subtitle: const Text('Titre, artiste, album, pochette, recherche en ligne'),
                 onTap: () => go(() => nav.push(MetadataScreen.route([t]))),
               ),
+              if (!t.path.startsWith('http'))
+                ListTile(
+                  leading: const Icon(Icons.transform_rounded),
+                  title: const Text('Convertir le fichier'),
+                  subtitle: const Text('MP3, M4A, FLAC, WAV…'),
+                  onTap: () => go(() => nav.push(ConvertScreen.route(paths: [t.path]))),
+                ),
               ListTile(
                 leading: const Icon(Icons.delete_outline),
                 title: const Text('Retirer de la collection'),

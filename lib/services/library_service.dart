@@ -126,12 +126,15 @@ class LibraryService extends ChangeNotifier {
   }
 
   /// Choisir des fichiers audio (toutes plateformes).
-  Future<void> pickFiles() async {
+  Future<void> pickFiles() async => importPaths(await chooseFiles());
+
+  /// Ouvre le sélecteur et renvoie les fichiers audio choisis, sans les importer.
+  Future<List<String>> chooseFiles() async {
     if (Platform.isAndroid) await _ensurePermission();
     final files = await FilePicker.pickFiles(type: FileType.audio);
     var paths = files.map((f) => f.path).whereType<String>().toList();
     if (Platform.isAndroid) paths = await _adoptPickerCopies(paths);
-    await importPaths(paths);
+    return paths;
   }
 
   // ---------- Copies du sélecteur (Android) ----------
@@ -305,6 +308,17 @@ class LibraryService extends ChangeNotifier {
       lastError = 'Impossible de lire le dossier : $e';
     }
     await importPaths(paths);
+  }
+
+  /// Droit de lire la musique du téléphone (toujours accordé sur PC).
+  Future<bool> ensureReadAccess() => _ensurePermission();
+
+  /// Le fichier de [t] a été remplacé par une version convertie : le morceau garde
+  /// son identité (playlists, paroles, historique) et pointe vers le nouveau fichier.
+  Future<void> replaceFile(Track t, String path) async {
+    t.path = path;
+    await _save();
+    notifyListeners();
   }
 
   Future<void> importPaths(List<String> paths) async {

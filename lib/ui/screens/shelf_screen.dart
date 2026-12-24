@@ -26,6 +26,7 @@ import 'sync_screen.dart';
 import 'track_actions.dart';
 import 'track_list_screen.dart';
 import 'track_picker_screen.dart';
+import 'convert_screen.dart';
 import 'import_screen.dart';
 import 'youtube_screen.dart';
 
@@ -147,6 +148,8 @@ class _Header extends StatelessWidget {
                   if (context.mounted) await Navigator.of(context).push(YoutubeScreen.route());
                 case 'import':
                   if (context.mounted) await Navigator.of(context).push(ImportScreen.route());
+                case 'convert':
+                  if (context.mounted) await Navigator.of(context).push(ConvertScreen.route());
                 case 'playlist':
                   if (context.mounted) await askPlaylist(context);
               }
@@ -156,6 +159,7 @@ class _Header extends StatelessWidget {
               PopupMenuItem(value: 'folder', child: Text('Ajouter un dossier')),
               PopupMenuItem(value: 'youtube', child: Text('Télécharger depuis YouTube')),
               PopupMenuItem(value: 'import', child: Text('Importer des playlists (YouTube, Spotify…)')),
+              PopupMenuItem(value: 'convert', child: Text('Convertir des fichiers audio')),
               PopupMenuItem(value: 'playlist', child: Text('Nouvelle playlist')),
             ],
           ),

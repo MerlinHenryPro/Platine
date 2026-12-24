@@ -1101,13 +1101,16 @@ const _pcmKotlin = r'''package __PKG__
 
 import android.media.AudioFormat
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -1117,6 +1120,7 @@ object PlatinePcm {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val open = ConcurrentHashMap<Int, PcmDecoder>()
+    private val encoders = ConcurrentHashMap<Int, PcmEncoder>()
     private val ids = AtomicInteger()
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
@@ -1132,6 +1136,26 @@ object PlatinePcm {
                     "read" -> open[call.argument<Int>("id")!!]!!.read()
                     "close" -> {
                         open.remove(call.argument<Int>("id")!!)?.close()
+                        null
+                    }
+                    // Convertisseur : encodeur M4A ou FLAC du téléphone, alimenté par un décodeur ouvert.
+                    "encoder" -> {
+                        val d = open[call.argument<Int>("id")!!]!!
+                        val id = ids.incrementAndGet()
+                        encoders[id] = PcmEncoder(call.argument<String>("path")!!, call.argument<String>("mime")!!,
+                            d.rate, d.channels, call.argument<Int>("bitrate"))
+                        id
+                    }
+                    // Fait passer un bloc du décodeur à l'encodeur ; 0 = morceau terminé.
+                    "pump" -> {
+                        val d = open[call.argument<Int>("id")!!]!!
+                        val e = encoders[call.argument<Int>("encoder")!!]!!
+                        val pcm = d.read()
+                        if (pcm.isEmpty()) e.finish() else e.write(pcm)
+                        pcm.size / (2 * d.channels)
+                    }
+                    "closeEncoder" -> {
+                        encoders.remove(call.argument<Int>("encoder")!!)?.close()
                         null
                     }
                     else -> throw IllegalArgumentException(call.method)
@@ -1245,6 +1269,126 @@ class PcmDecoder(path: String) {
 
     private companion object {
         const val BLOCK = 256 * 1024
+    }
+}
+
+/** Encode du PCM 16 bits en AAC (fichier M4A) ou en FLAC avec les encodeurs d'Android. */
+class PcmEncoder(path: String, mime: String, private val rate: Int, private val channels: Int, bitrate: Int?) {
+    private val codec = MediaCodec.createEncoderByType(mime)
+    private val info = MediaCodec.BufferInfo()
+    private var muxer: MediaMuxer? = null
+    private var muxerStarted = false
+    private var track = 0
+    private var flac: RandomAccessFile? = null
+    private var frames = 0L
+
+    init {
+        try {
+            val f = MediaFormat.createAudioFormat(mime, rate, channels)
+            f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            if (mime == MediaFormat.MIMETYPE_AUDIO_FLAC) {
+                f.setInteger(MediaFormat.KEY_FLAC_COMPRESSION_LEVEL, 5)
+                flac = RandomAccessFile(path, "rw").apply { setLength(0) }
+            } else {
+                f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate!!)
+                muxer = MediaMuxer(path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            }
+            codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+        } catch (e: Throwable) {
+            close()
+            throw e
+        }
+    }
+
+    fun write(pcm: ByteArray) {
+        val frame = 2 * channels
+        var pos = 0
+        while (pos < pcm.size) {
+            val i = nextInput()
+            val buffer = codec.getInputBuffer(i)!!
+            buffer.clear()
+            val n = minOf(pcm.size - pos, buffer.remaining() / frame * frame)
+            buffer.put(pcm, pos, n)
+            codec.queueInputBuffer(i, 0, n, frames * 1_000_000 / rate, 0)
+            frames += n / frame
+            pos += n
+            drain(0)
+        }
+    }
+
+    fun finish() {
+        codec.queueInputBuffer(nextInput(), 0, 0, frames * 1_000_000 / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        var idle = 0
+        while (!drain(10_000)) if (++idle > 1000) throw IllegalStateException("L'encodeur ne répond plus")
+        muxer?.stop()
+        muxerStarted = false
+        // L'en-tête FLAC est écrit avant de connaître la durée : on y met le nombre d'échantillons
+        // (36 bits à partir du milieu de l'octet 21), sinon les lecteurs affichent 0:00.
+        flac?.let {
+            it.seek(21)
+            val high = it.read()
+            it.seek(21)
+            it.write((high and 0xF0) or ((frames shr 32).toInt() and 0x0F))
+            it.writeInt(frames.toInt())
+        }
+    }
+
+    private fun nextInput(): Int {
+        repeat(1000) {
+            val i = codec.dequeueInputBuffer(10_000)
+            if (i >= 0) return i
+            drain(0)
+        }
+        throw IllegalStateException("L'encodeur ne répond plus")
+    }
+
+    /** Écrit ce que l'encodeur a produit. Vrai quand il a tout rendu. */
+    private fun drain(timeoutUs: Long): Boolean {
+        while (true) {
+            val o = codec.dequeueOutputBuffer(info, timeoutUs)
+            if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                val f = codec.outputFormat
+                muxer?.let {
+                    track = it.addTrack(f)
+                    it.start()
+                    muxerStarted = true
+                }
+                flac?.let {
+                    val csd = f.getByteBuffer("csd-0") ?: throw IllegalStateException("En-tête FLAC absent")
+                    val bytes = ByteArray(csd.remaining())
+                    csd.get(bytes)
+                    it.write(bytes)
+                }
+            } else if (o >= 0) {
+                val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                if (info.size > 0 && !config) {
+                    val b = codec.getOutputBuffer(o)!!
+                    b.position(info.offset)
+                    b.limit(info.offset + info.size)
+                    muxer?.writeSampleData(track, b, info)
+                    flac?.let {
+                        val bytes = ByteArray(info.size)
+                        b.get(bytes)
+                        it.write(bytes)
+                    }
+                }
+                val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                codec.releaseOutputBuffer(o, false)
+                if (end) return true
+            } else {
+                return false
+            }
+        }
+    }
+
+    fun close() {
+        try { codec.stop() } catch (_: Throwable) {}
+        codec.release()
+        try { if (muxerStarted) muxer?.stop() } catch (_: Throwable) {}
+        try { muxer?.release() } catch (_: Throwable) {}
+        flac?.close()
     }
 }
 ''';
