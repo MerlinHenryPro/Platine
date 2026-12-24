@@ -6,11 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/track.dart';
+import '../../services/cover_optimizer.dart';
 import '../../services/library_service.dart';
 import '../../services/metadata_service.dart';
+import '../../services/tag_writer.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import '../widgets/cover_art.dart';
+import 'metadata_choice_sheet.dart';
 
 /// Édition des infos d'un morceau, ou d'un album entier (plusieurs morceaux) :
 /// saisie manuelle, recherche en ligne, choix de la pochette.
@@ -40,10 +43,13 @@ class _MetadataScreenState extends State<MetadataScreen> {
   Uint8List? _newCover;
   bool _removeCover = false;
 
-  /// Pochette d'une proposition en ligne, quand il y en a déjà une :
-  /// elle n'est prise que si on la choisit (une pochette rare ne doit pas
-  /// être remplacée sans qu'on le veuille).
-  Uint8List? _proposedCover;
+  /// Version allégée de la pochette affichée (null si elle est déjà légère).
+  OptimizedCover? _optimized;
+  bool _optimize = false;
+  int _coverTurn = 0;
+  Future<void> _checking = Future.value();
+  static const _optimizePref = 'optimizeCovers';
+
   bool _writeToFile = true;
   bool _saving = false;
 
@@ -67,6 +73,7 @@ class _MetadataScreenState extends State<MetadataScreen> {
     _year.text = t.year?.toString() ?? '';
     _genre.text = t.genre ?? '';
     if (_albumMode && _albumArtist.text.isEmpty) _albumArtist.text = _artist.text;
+    _checkCover();
   }
 
   @override
@@ -81,15 +88,43 @@ class _MetadataScreenState extends State<MetadataScreen> {
 
   // ---------- Pochette ----------
 
+  void _setCover(Uint8List bytes) {
+    setState(() {
+      _newCover = bytes;
+      _removeCover = false;
+      _optimize = context.read<LibraryService>().pref<bool>(_optimizePref) ?? false;
+    });
+    _checkCover();
+  }
+
+  /// Regarde si la pochette affichée est lourde pour un téléphone, pour proposer
+  /// une version allégée.
+  void _checkCover() => _checking = _findOptimized();
+
+  Future<void> _findOptimized() async {
+    final turn = ++_coverTurn;
+    setState(() => _optimized = null);
+    var bytes = _newCover;
+    if (bytes == null) {
+      // Pochette déjà en place : seulement si c'est la même pour tous les morceaux.
+      final path = _currentCoverPath;
+      if (path == null || _tracks.any((t) => t.coverPath != path)) return;
+      try {
+        bytes = await File(path).readAsBytes();
+      } on FileSystemException {
+        return;
+      }
+    }
+    final o = await CoverOptimizer.optimize(bytes);
+    if (mounted && turn == _coverTurn) setState(() => _optimized = o);
+  }
+
   Future<void> _pickCover() async {
     final res = await FilePicker.pickFiles(type: FileType.image);
     final f = res.firstOrNull;
     if (f == null) return;
     final bytes = await f.readAsBytes();
-    setState(() {
-      _newCover = bytes;
-      _removeCover = false;
-    });
+    if (mounted) _setCover(bytes);
   }
 
   /// Choisir parmi les pochettes gardées par Platine (y compris celles
@@ -144,11 +179,7 @@ class _MetadataScreenState extends State<MetadataScreen> {
     );
     if (picked == null) return;
     final bytes = await picked.readAsBytes();
-    if (!mounted) return;
-    setState(() {
-      _newCover = bytes;
-      _removeCover = false;
-    });
+    if (mounted) _setCover(bytes);
   }
 
   // ---------- Restaurer ----------
@@ -178,11 +209,7 @@ class _MetadataScreenState extends State<MetadataScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    if (_writeToFile && _tracks.any(lib.needsFileAccess) && !await lib.hasFileWriteAccess()) {
-      if (!mounted) return;
-      await askFileWriteAccess(context);
-      if (!mounted) return;
-    }
+    if (_writeToFile && !await _ensureFileAccess()) return;
     setState(() => _saving = true);
     final err = await lib.restorePrevious(_tracks, writeToFile: _writeToFile);
     if (!mounted) return;
@@ -229,46 +256,117 @@ class _MetadataScreenState extends State<MetadataScreen> {
     }
   }
 
-  Future<void> _apply(MetadataCandidate c) async {
-    setState(() {
-      if (!_albumMode) {
-        _title.text = c.title;
-        _artist.text = c.artist;
-        if (c.trackNumber != null) _trackNo.text = '${c.trackNumber}';
-      }
-      if (c.album != null) _album.text = c.album!;
-      _albumArtist.text = c.albumArtist ?? (_albumMode ? c.artist : '');
-      if (c.year != null) _year.text = '${c.year}';
-      if (c.genre != null) _genre.text = c.genre!;
-      _applyingUrl = c.coverUrls.firstOrNull;
-    });
-    if (c.coverUrls.isNotEmpty) {
-      final bytes = await context.read<LibraryService>().metadata.downloadCover(c.coverUrls);
+  /// Infos de la proposition, champ par champ (celles qu'elle ne donne pas sont absentes).
+  Map<TagField, String> _proposed(MetadataCandidate c) {
+    // Sans artiste d'album proposé, l'ancien ne vaut plus forcément : on propose celui du morceau.
+    final albumArtist = c.albumArtist ?? (_albumMode || _albumArtist.text.trim().isNotEmpty ? c.artist : null);
+    final all = {
+      if (!_albumMode) TagField.title: c.title,
+      if (!_albumMode) TagField.artist: c.artist,
+      TagField.album: c.album,
+      TagField.albumArtist: albumArtist,
+      if (!_albumMode) TagField.trackNumber: c.trackNumber?.toString(),
+      TagField.year: c.year?.toString(),
+      TagField.genre: c.genre,
+    };
+    return {
+      for (final e in all.entries)
+        if (e.value != null && e.value!.trim().isNotEmpty) e.key: e.value!.trim(),
+    };
+  }
+
+  TextEditingController _controllerOf(TagField f) => switch (f) {
+        TagField.title => _title,
+        TagField.artist => _artist,
+        TagField.album => _album,
+        TagField.albumArtist => _albumArtist,
+        TagField.trackNumber => _trackNo,
+        TagField.year => _year,
+        TagField.genre => _genre,
+        TagField.cover => throw ArgumentError('la pochette n\'est pas un texte'),
+      };
+
+  /// Montre la proposition, laisse choisir les infos à prendre, puis les écrit
+  /// dans le fichier ou remplit seulement le formulaire.
+  Future<void> _choose(MetadataCandidate c) async {
+    final proposed = _proposed(c);
+    final hasCover = _newCover != null || _currentCoverPath != null;
+    final choice = await showModalBottomSheet<MetadataChoice>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF221A16),
+      builder: (_) => MetadataChoiceSheet(
+        theme: context.read<PlatineTheme>(),
+        current: {for (final f in proposed.keys) f: _controllerOf(f).text.trim()},
+        proposed: proposed,
+        coverUrl: c.coverUrls.isEmpty ? null : c.coverThumbUrl ?? c.coverUrls.first,
+        hasCover: hasCover,
+        trackCount: _tracks.length,
+        canWrite: _tracks.any((t) => !t.path.startsWith('http')),
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    Uint8List? cover;
+    if (choice.fields.contains(TagField.cover)) {
+      setState(() => _applyingUrl = c.coverUrls.first);
+      cover = await context.read<LibraryService>().metadata.downloadCover(c.coverUrls);
       if (!mounted) return;
-      final hasCover = _newCover != null || _currentCoverPath != null;
-      setState(() {
-        if (bytes != null && hasCover) {
-          _proposedCover = bytes;
-        } else if (bytes != null) {
-          _newCover = bytes;
-          _removeCover = false;
-        }
-        _applyingUrl = null;
-      });
-      if (bytes == null) _snack('Pas de pochette disponible pour cette proposition.');
+      setState(() => _applyingUrl = null);
+      if (cover == null) _snack('Pas de pochette disponible pour cette proposition.');
     }
+    final texts = {
+      for (final e in proposed.entries)
+        if (choice.fields.contains(e.key)) e.key: e.value,
+    };
+    if (texts.isEmpty && cover == null) return;
+    setState(() {
+      texts.forEach((f, v) => _controllerOf(f).text = v);
+    });
+    if (cover != null) _setCover(cover);
+    if (!choice.write) return;
+
+    if (!await _ensureFileAccess()) return;
+    if (!mounted) return;
+    setState(() => _saving = true);
+    final err = await context.read<LibraryService>().editTracks(
+          _tracks,
+          title: texts[TagField.title],
+          artist: texts[TagField.artist],
+          album: texts[TagField.album],
+          albumArtist: texts[TagField.albumArtist],
+          trackNumber: texts[TagField.trackNumber],
+          year: texts[TagField.year],
+          genre: texts[TagField.genre],
+          coverBytes: cover,
+        );
+    if (!mounted) return;
+    setState(() => _saving = false);
+    final n = texts.length + (cover == null ? 0 : 1);
+    _snack(err ??
+        (n == 1 ? '1 info écrite' : '$n infos écrites') +
+            (_albumMode ? ' dans ${_tracks.length} fichiers.' : ' dans le fichier.'));
+  }
+
+  /// Demande si besoin le droit de modifier les fichiers. Sans autorisation, on
+  /// continue : les infos sont gardées dans Platine et écrites plus tard.
+  /// Renvoie false si l'écran a été fermé entre-temps.
+  Future<bool> _ensureFileAccess() async {
+    final lib = context.read<LibraryService>();
+    if (!_tracks.any(lib.needsFileAccess) || await lib.hasFileWriteAccess()) return mounted;
+    if (!mounted) return false;
+    await askFileWriteAccess(context);
+    return mounted;
   }
 
   // ---------- Enregistrer ----------
 
   Future<void> _save() async {
     final lib = context.read<LibraryService>();
-    if (_writeToFile && _tracks.any(lib.needsFileAccess) && !await lib.hasFileWriteAccess()) {
-      if (!mounted) return;
-      await askFileWriteAccess(context);
-      if (!mounted) return;
-    }
+    if (_writeToFile && !await _ensureFileAccess()) return;
     setState(() => _saving = true);
+    if (_optimize) await _checking; // image à peine choisie : la version allégée se prépare encore
+    if (!mounted) return;
     final err = await lib.editTracks(
       _tracks,
       title: _albumMode ? null : _title.text,
@@ -278,7 +376,7 @@ class _MetadataScreenState extends State<MetadataScreen> {
       trackNumber: _albumMode ? null : _trackNo.text,
       year: _year.text,
       genre: _genre.text,
-      coverBytes: _newCover,
+      coverBytes: _optimize && _optimized != null ? _optimized!.bytes : _newCover,
       removeCover: _removeCover,
       writeToFile: _writeToFile,
     );
@@ -391,35 +489,16 @@ class _MetadataScreenState extends State<MetadataScreen> {
                                 icon: const Icon(Icons.photo_library_outlined, size: 18),
                                 label: const Text('Pochettes de Platine'),
                               ),
-                              if (_proposedCover != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Row(
-                                    children: [
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(3),
-                                        child: Image.memory(_proposedCover!, width: 36, height: 36, fit: BoxFit.cover),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Flexible(
-                                        child: TextButton(
-                                          onPressed: () => setState(() {
-                                            _newCover = _proposedCover;
-                                            _proposedCover = null;
-                                            _removeCover = false;
-                                          }),
-                                          child: const Text('Prendre la pochette proposée'),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
                               if (_newCover != null || _currentCoverPath != null)
                                 TextButton(
-                                  onPressed: () => setState(() {
-                                    _newCover = null;
-                                    _removeCover = true;
-                                  }),
+                                  onPressed: () {
+                                    setState(() {
+                                      _newCover = null;
+                                      _removeCover = true;
+                                      _optimize = false;
+                                    });
+                                    _checkCover();
+                                  },
                                   child: const Text('Retirer la pochette'),
                                 ),
                               if (_albumMode)
@@ -430,6 +509,18 @@ class _MetadataScreenState extends State<MetadataScreen> {
                         ),
                       ],
                     ),
+                    if (_optimized case final o?)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: _optimize,
+                        onChanged: (v) {
+                          setState(() => _optimize = v);
+                          // Pour une image qu'on vient de choisir, le choix est retenu.
+                          if (_newCover != null) context.read<LibraryService>().setPref(_optimizePref, v);
+                        },
+                        title: Text('Optimiser l\'image pour mobile', style: theme.body(15)),
+                        subtitle: Text('${o.before}  →  ${o.after}', style: theme.body(13, color: muted)),
+                      ),
                     const SizedBox(height: 10),
                     if (!_albumMode) ...[
                       Row(children: [field(_title, 'Titre')]),
@@ -483,7 +574,7 @@ class _MetadataScreenState extends State<MetadataScreen> {
                     const SizedBox(height: 4),
                     Text(
                       'Cherche dans MusicBrainz et iTunes à partir du titre et de l\'artiste uniquement. '
-                      'Touche une proposition pour remplir le formulaire, puis enregistre.',
+                      'Touche une proposition pour choisir les infos à garder.',
                       style: theme.body(13, color: muted),
                     ),
                     if (_searching)
@@ -499,7 +590,7 @@ class _MetadataScreenState extends State<MetadataScreen> {
                     for (final c in _results ?? const <MetadataCandidate>[])
                       ListTile(
                         contentPadding: const EdgeInsets.symmetric(vertical: 2),
-                        onTap: _applyingUrl != null ? null : () => _apply(c),
+                        onTap: _applyingUrl != null || _saving ? null : () => _choose(c),
                         leading: ClipRRect(
                           borderRadius: BorderRadius.circular(4),
                           child: SizedBox(
@@ -564,4 +655,55 @@ Future<bool> askFileWriteAccess(BuildContext context) async {
   );
   if (go != true) return false;
   return lib.requestFileWriteAccess();
+}
+
+/// Demande une seule fois, dès qu'un morceau du téléphone est dans la
+/// collection, le droit d'écrire les infos dans les fichiers (Android).
+/// Ensuite, la demande revient seulement quand on modifie un morceau.
+class FileAccessPrompt extends StatefulWidget {
+  final Widget child;
+  const FileAccessPrompt({super.key, required this.child});
+
+  @override
+  State<FileAccessPrompt> createState() => _FileAccessPromptState();
+}
+
+class _FileAccessPromptState extends State<FileAccessPrompt> {
+  static const _askedPref = 'fileAccessAsked';
+  LibraryService? _lib;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!Platform.isAndroid) return;
+    final lib = context.read<LibraryService>();
+    // Autorisation donnée depuis les réglages d'Android : on rattrape l'attente.
+    lib.writePendingTags();
+    if (lib.pref<bool>(_askedPref) ?? false) return;
+    _lib = lib..addListener(_maybeAsk);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAsk());
+  }
+
+  @override
+  void dispose() {
+    _lib?.removeListener(_maybeAsk);
+    super.dispose();
+  }
+
+  Future<void> _maybeAsk() async {
+    final lib = _lib;
+    if (lib == null || _busy || !mounted || lib.loading || !lib.tracks.any(lib.needsFileAccess)) return;
+    // Un autre écran ou une autre fenêtre est ouvert : on attend le retour à l'accueil.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    _busy = true;
+    final granted = await lib.hasFileWriteAccess();
+    lib.removeListener(_maybeAsk);
+    _lib = null;
+    if (!granted && mounted) await askFileWriteAccess(context);
+    await lib.setPref(_askedPref, true);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

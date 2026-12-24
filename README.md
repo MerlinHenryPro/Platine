@@ -31,6 +31,8 @@ on les garde sur ses appareils, et on les écoute sans abonnement ni publicité.
   iTunes, puis écriture dans le fichier.
 
 **Récupérer sa musique**
+- Infos trouvées en ligne : choix champ par champ (ou toutes) avant l'écriture dans le fichier ;
+  pochettes trop lourdes allégées pour mobile sur demande.
 - Téléchargement depuis YouTube par recherche ou lien (audio d'origine, avec titre, artiste,
   album et pochette), avec connexion à son compte YouTube.
 - Import de playlists entières depuis YouTube, Spotify et Deezer : chaque morceau est retrouvé

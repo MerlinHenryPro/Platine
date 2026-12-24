@@ -10,6 +10,7 @@ import '../../services/library_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/taskbar_service.dart';
 import '../../services/update_service.dart';
+import '../../services/tag_writer.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
 import 'metadata_screen.dart';
@@ -110,6 +111,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (todo.isEmpty) {
       setState(() => _fillStatus = 'Tous les morceaux ont déjà leurs infos.');
       return;
+    }
+    if (todo.any(lib.needsFileAccess) && !await lib.hasFileWriteAccess()) {
+      if (!mounted) return;
+      await askFileWriteAccess(context);
+      if (!mounted) return;
     }
     setState(() {
       _fillProgress = 0;
@@ -285,6 +291,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onChanged: lib.setAutoFillOnImport,
                       title: Text('Compléter automatiquement à l\'import', style: theme.body(15)),
                     ),
+                    Text('Infos à compléter', style: theme.body(15)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        for (final f in TagField.values)
+                          FilterChip(
+                            label: Text(f.label),
+                            selected: lib.autoFillFields.contains(f),
+                            onSelected: (on) {
+                              final fields = lib.autoFillFields;
+                              on ? fields.add(f) : fields.remove(f);
+                              lib.setAutoFillFields(fields);
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     if (Platform.isAndroid)
                       FutureBuilder<bool>(
                         future: lib.hasFileWriteAccess(),
