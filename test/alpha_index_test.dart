@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:platine/services/audio_handler.dart';
+import 'package:platine/services/cast/cast_service.dart';
 import 'package:platine/services/library_service.dart';
 import 'package:platine/services/update_service.dart';
 import 'package:platine/theme/platine_theme.dart';
@@ -68,6 +69,7 @@ void main() {
             providers: [
               Provider<PlatineTheme>.value(value: PlatineTheme.fallback),
               Provider<PlatineAudioHandler>.value(value: PlatineAudioHandler()),
+              ChangeNotifierProvider<CastService>(create: (c) => CastService(c.read<PlatineAudioHandler>())),
               Provider<UpdateService>(create: (_) => UpdateService()),
               ChangeNotifierProvider<LibraryService>.value(value: lib),
             ],
