@@ -47,9 +47,14 @@ class _FormatSheetState extends State<FormatSheet> {
     final faded = theme.body(13, color: theme.paper.withValues(alpha: 0.7));
     final bitrates = OutputFormat.bitrates[_format.ext];
 
-    Widget chip(String label, OutputFormat value) => ChoiceChip(
+    Widget chip(String label, bool selected, OutputFormat value) => ChoiceChip(
           label: Text(label),
-          selected: '$_format' == '$value',
+          labelStyle: theme.body(14, color: selected ? theme.ink : theme.paper),
+          checkmarkColor: theme.ink,
+          backgroundColor: Colors.transparent,
+          selectedColor: theme.neon,
+          side: BorderSide(color: selected ? theme.neon : theme.paper.withValues(alpha: 0.3)),
+          selected: selected,
           onSelected: (_) => setState(() => _format = value),
         );
 
@@ -66,13 +71,7 @@ class _FormatSheetState extends State<FormatSheet> {
             const SizedBox(height: 6),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final ext in OutputFormat.available)
-                ChoiceChip(
-                  label: Text(ext.toUpperCase()),
-                  selected: _format.ext == ext,
-                  onSelected: (_) => setState(() {
-                    if (_format.ext != ext) _format = OutputFormat(ext);
-                  }),
-                ),
+                chip(ext.toUpperCase(), _format.ext == ext, _format.ext == ext ? _format : OutputFormat(ext)),
             ]),
             const SizedBox(height: 6),
             Text(_about[_format.ext] ?? '', style: faded),
@@ -81,8 +80,8 @@ class _FormatSheetState extends State<FormatSheet> {
               Text('Débit (kbps)', style: theme.body(15)),
               const SizedBox(height: 6),
               Wrap(spacing: 8, runSpacing: 8, children: [
-                chip('Auto', OutputFormat(_format.ext)),
-                for (final k in bitrates) chip('$k', OutputFormat(_format.ext, k)),
+                chip('Auto', _format.kbps == null, OutputFormat(_format.ext)),
+                for (final k in bitrates) chip('$k', _format.kbps == k, OutputFormat(_format.ext, k)),
               ]),
               const SizedBox(height: 6),
               Text(
