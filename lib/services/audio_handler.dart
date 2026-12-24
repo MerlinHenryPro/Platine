@@ -10,6 +10,7 @@ import 'package:rxdart/rxdart.dart';
 import '../models/track.dart';
 import 'cast/cast_output.dart';
 import 'crash_log.dart';
+import 'playback_store.dart';
 
 /// Une place dans la file de lecture.
 class QueueEntry {
@@ -162,7 +163,104 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
 
   QueueEntry _entry(Track t, {bool upNext = false}) => QueueEntry('${_uid++}', t, upNext: upNext);
 
-  void _publish() => queue.add(_entries.map((e) => _toItem(e.track)).toList());
+  void _publish() {
+    queue.add(_entries.map((e) => _toItem(e.track)).toList());
+    _queueChanged();
+  }
+
+  // ---------- Reprise après une fermeture ou une mise à jour ----------
+
+  /// null tant que la lecture précédente n'est pas remise en place : on n'écrase
+  /// pas ce qui est enregistré avant de l'avoir relu.
+  PlaybackStore? _store;
+  bool _queueDirty = false;
+  Timer? _saveSoon;
+  Timer? _saveTick;
+
+  void _queueChanged() {
+    _queueDirty = true;
+    _scheduleSave();
+  }
+
+  void _scheduleSave() {
+    if (_store == null) return;
+    _saveSoon ??= Timer(const Duration(milliseconds: 500), saveNow);
+  }
+
+  /// Pendant la lecture, l'avancée est notée toutes les 5 s ; à la pause, tout de suite.
+  void _followPosition() {
+    if (_store == null) return;
+    if (playing) {
+      _saveTick ??= Timer.periodic(const Duration(seconds: 5), (_) => saveNow());
+    } else if (_saveTick != null) {
+      _saveTick!.cancel();
+      _saveTick = null;
+      _scheduleSave();
+    }
+  }
+
+  /// Enregistre la file et l'avancée. À attendre avant de fermer l'appli.
+  Future<void> saveNow() async {
+    _saveSoon?.cancel();
+    _saveSoon = null;
+    final store = _store;
+    if (store == null) return;
+    final writes = <Future<void>>[];
+    if (_queueDirty) {
+      _queueDirty = false;
+      writes.add(store.saveQueue(SavedPlayback(
+        entries: [for (final e in _entries) (track: e.track, upNext: e.upNext)],
+        pending: _pending,
+        context: _context,
+        label: contextLabel,
+        shuffle: _shuffle,
+        repeat: _repeat.name,
+      )));
+    }
+    final i = cast != null && _castIndex >= 0 ? _castIndex : player.currentIndex;
+    if (i != null && i < _entries.length) {
+      writes.add(store.savePosition(i, _entries[i].track, livePosition));
+    }
+    await Future.wait(writes);
+  }
+
+  /// Au lancement : remet la file et le titre en cours là où ils en étaient, en
+  /// pause, puis garde la suite dans [store].
+  Future<void> restore(PlaybackStore store) => _serial(() async {
+        try {
+          final saved = _entries.isEmpty ? await store.load() : null;
+          if (saved != null) await _restore(saved);
+        } catch (e, st) {
+          // Fichier disparu, appareil éteint… : la file reste, le titre est à relancer.
+          unawaited(CrashLog.write(e, st));
+        } finally {
+          _store = store;
+          _followPosition();
+          if (_entries.isNotEmpty) _scheduleSave();
+        }
+      });
+
+  Future<void> _restore(SavedPlayback s) async {
+    _shuffle = s.shuffle;
+    _repeat = AudioServiceRepeatMode.values.asNameMap()[s.repeat] ?? AudioServiceRepeatMode.none;
+    playbackState.add(playbackState.value.copyWith(
+      shuffleMode: _shuffle ? AudioServiceShuffleMode.all : AudioServiceShuffleMode.none,
+      repeatMode: _repeat,
+    ));
+    _context = s.context;
+    contextLabel = s.label;
+    _pending = s.pending;
+    _entries.addAll(s.entries.map((e) => _entry(e.track, upNext: e.upNext)));
+    _publish();
+    mediaItem.add(queue.value[s.index]);
+    await player.setLoopMode(_repeat == AudioServiceRepeatMode.one ? LoopMode.one : LoopMode.off);
+    // Un titre illisible peut ne jamais répondre : ne pas bloquer la file.
+    await player
+        .setAudioSources(_entries.map(_source).toList(), initialIndex: s.index, initialPosition: s.position)
+        .timeout(const Duration(seconds: 8));
+    // Sur PC, la position de départ peut se perdre pendant le chargement.
+    if (s.position > Duration.zero) await player.seek(s.position);
+  }
 
   List<Track> _shuffled(List<Track> list, {Track? notFirst}) {
     final out = List.of(list)..shuffle(_rng);
@@ -453,7 +551,10 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
   }
 
   @override
-  Future<void> seek(Duration position) => cast?.seek(position) ?? player.seek(position);
+  Future<void> seek(Duration position) async {
+    await (cast?.seek(position) ?? player.seek(position));
+    _scheduleSave();
+  }
 
   @override
   Future<void> skipToNext() => cast != null ? _serial(_castNext) : player.seekToNext();
@@ -523,9 +624,11 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
         await player.setLoopMode(repeatMode == AudioServiceRepeatMode.one ? LoopMode.one : LoopMode.off);
         playbackState.add(playbackState.value.copyWith(repeatMode: repeatMode));
         await _extendIfNeeded();
+        _queueChanged();
       });
 
   void _broadcastState(PlaybackEvent event) {
+    _followPosition();
     final c = cast;
     final playing = this.playing;
     playbackState.add(playbackState.value.copyWith(

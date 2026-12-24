@@ -37,6 +37,10 @@ class UpdateInfo {
 class UpdateService {
   static const _installer = MethodChannel('platine/installer');
 
+  /// Appelé juste avant que l'installation ferme l'appli.
+  final Future<void> Function()? beforeInstall;
+  UpdateService({this.beforeInstall});
+
   /// Mise à jour trouvée par la dernière vérification (null = à jour / inconnu).
   /// Sert au badge des Réglages et au bandeau de notification.
   final ValueNotifier<UpdateInfo?> available = ValueNotifier(null);
@@ -117,6 +121,7 @@ class UpdateService {
       final file = File('${dir.path}${Platform.pathSeparator}${info.assetName}');
       await file.writeAsBytes(bytes, flush: true);
       if (Platform.isAndroid) {
+        await beforeInstall?.call();
         // Installeur natif (MainActivity.kt, canal platine/installer).
         try {
           await _installer.invokeMethod<bool>('installApk', {'path': file.path});
@@ -185,6 +190,7 @@ class UpdateService {
     );
     // Laisse le temps à l'écran d'afficher « Redémarrage… », puis on ferme.
     await Future<void>.delayed(const Duration(milliseconds: 800));
+    await beforeInstall?.call();
     exit(0);
   }
 
