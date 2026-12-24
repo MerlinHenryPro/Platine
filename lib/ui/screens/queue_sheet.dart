@@ -8,7 +8,8 @@ import '../../theme/platine_theme.dart';
 import '../widgets/sticker.dart';
 import '../widgets/track_tile.dart';
 
-/// La file d'attente : en cours, puis « à suivre » (ajouts manuels, dans l'ordre
+/// La file d'attente : elle s'ouvre sur le titre en cours. En remontant, les titres
+/// d'avant (déjà passés) ; en descendant, « à suivre » (ajouts manuels, dans l'ordre
 /// où on les a ajoutés), puis la suite de la liste (ou de la liste aléatoire).
 Future<void> showQueueSheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -19,8 +20,32 @@ Future<void> showQueueSheet(BuildContext context) {
   );
 }
 
-class _QueueView extends StatelessWidget {
+class _QueueView extends StatefulWidget {
   const _QueueView();
+
+  @override
+  State<_QueueView> createState() => _QueueViewState();
+}
+
+class _QueueViewState extends State<_QueueView> {
+  /// La position 0 est le titre en cours ; les titres d'avant sont au-dessus.
+  final _scroll = ScrollController();
+  static const _center = ValueKey('en-cours');
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _showBefore() {
+    final p = _scroll.position;
+    _scroll.animateTo(
+      (-p.viewportDimension * 0.7).clamp(p.minScrollExtent, p.maxScrollExtent),
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOut,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,6 +57,7 @@ class _QueueView extends StatelessWidget {
         final entries = audio.entries;
         final pending = audio.pending;
         final current = audio.player.currentIndex ?? 0;
+        final before = current.clamp(0, entries.length);
         final upNext = <int>[];
         final rest = <int>[];
         for (var i = current + 1; i < entries.length; i++) {
@@ -81,23 +107,37 @@ class _QueueView extends StatelessWidget {
           ),
         );
 
-        return CustomScrollView(
+        final list = CustomScrollView(
+          controller: _scroll,
+          center: _center,
           slivers: [
-            SliverToBoxAdapter(
-              child: Center(
-                child: Container(
-                  margin: const EdgeInsets.only(top: 10),
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: theme.paper.withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+            // Avant [_center], la liste se construit vers le haut : le premier
+            // élément est le titre juste avant celui en cours.
+            if (before > 0) ...[
+              SliverToBoxAdapter(child: title('Avant · $before')),
+              SliverList.builder(
+                itemCount: before,
+                itemBuilder: (_, k) => Opacity(opacity: 0.6, child: row(before - 1 - k)),
               ),
+            ],
+            SliverList.list(
+              key: _center,
+              children: [
+                if (current < entries.length) ...[
+                  title(
+                    'En cours',
+                    action: before > 0
+                        ? TextButton.icon(
+                            onPressed: _showBefore,
+                            icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                            label: Text('$before avant'),
+                          )
+                        : null,
+                  ),
+                  row(current),
+                ],
+              ],
             ),
-            if (current < entries.length)
-              SliverList.list(children: [title('En cours'), row(current)]),
             if (upNext.isNotEmpty)
               SliverList.list(children: [
                 title(
@@ -126,6 +166,21 @@ class _QueueView extends StatelessWidget {
                 ),
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 30)),
+          ],
+        );
+
+        return Column(
+          children: [
+            Container(
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: theme.paper.withValues(alpha: 0.3),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Expanded(child: list),
           ],
         );
       },

@@ -54,8 +54,10 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
   /// Quand il reste moins de titres d'avance que ça, on recharge.
   static const _lowWater = 8;
 
-  /// Historique gardé dans le lecteur (pour « précédent »).
-  static const _history = 100;
+  /// Titres passés gardés dans la file, au minimum (et toujours au moins un tour
+  /// complet de la liste) : on peut remonter les voir. Au-delà, seuls les plus
+  /// anciens partent, pour qu'une lecture en boucle ne grossisse pas sans fin.
+  static const _history = 5000;
   String contextLabel = '';
   bool _shuffle = false;
   AudioServiceRepeatMode _repeat = AudioServiceRepeatMode.none;
@@ -397,8 +399,7 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
 
   /// Garde quelques dizaines de titres d'avance dans le lecteur.
   /// Quand toute la liste est passée : en aléatoire on retire un nouvel ordre
-  /// (boucle), en « tout répéter » on recommence la liste. On allège aussi
-  /// l'historique.
+  /// (boucle), en « tout répéter » on recommence la liste.
   Future<void> _extendIfNeeded() async {
     final i = player.currentIndex;
     if (i == null || _context.isEmpty) return;
@@ -413,10 +414,11 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
       }
       await _load(_window);
     }
-    if (i > _history * 3) {
-      _entries.removeRange(0, i - _history);
+    final keep = max(_history, _context.length);
+    if (i > keep + 500) {
+      _entries.removeRange(0, i - keep);
       _publish();
-      await player.removeAudioSourceRange(0, i - _history);
+      await player.removeAudioSourceRange(0, i - keep);
     }
   }
 

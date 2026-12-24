@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
@@ -9,74 +8,7 @@ import 'package:platine/models/track.dart';
 import 'package:platine/services/audio_handler.dart';
 import 'package:platine/services/playback_store.dart';
 
-/// Lecteur factice : garde le titre et la position, sans son.
-class _FakeAudio extends JustAudioPlatform {
-  static late _FakePlayer last;
-  @override
-  Future<AudioPlayerPlatform> init(InitRequest request) async => last = _FakePlayer(request.id);
-  @override
-  Future<DisposePlayerResponse> disposePlayer(DisposePlayerRequest request) async => DisposePlayerResponse();
-}
-
-class _FakePlayer extends AudioPlayerPlatform {
-  _FakePlayer(super.id);
-  final _events = StreamController<PlaybackEventMessage>.broadcast();
-  int index = 0;
-  Duration position = Duration.zero;
-  bool played = false;
-  void _emit() => _events.add(PlaybackEventMessage(
-        processingState: ProcessingStateMessage.ready,
-        updateTime: DateTime.now(),
-        updatePosition: position,
-        bufferedPosition: position,
-        duration: const Duration(minutes: 3),
-        icyMetadata: null,
-        currentIndex: index,
-        androidAudioSessionId: null,
-      ));
-  @override
-  Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
-  @override
-  Future<LoadResponse> load(LoadRequest r) async {
-    index = r.initialIndex ?? 0;
-    position = r.initialPosition ?? Duration.zero;
-    _emit();
-    return LoadResponse(duration: const Duration(minutes: 3));
-  }
-
-  @override
-  Future<PlayResponse> play(PlayRequest r) async {
-    played = true;
-    return PlayResponse();
-  }
-
-  @override
-  Future<PauseResponse> pause(PauseRequest r) async => PauseResponse();
-  @override
-  Future<SeekResponse> seek(SeekRequest r) async {
-    index = r.index ?? index;
-    position = r.position ?? Duration.zero;
-    _emit();
-    return SeekResponse();
-  }
-
-  @override
-  Future<SetVolumeResponse> setVolume(SetVolumeRequest r) async => SetVolumeResponse();
-  @override
-  Future<SetSpeedResponse> setSpeed(SetSpeedRequest r) async => SetSpeedResponse();
-  @override
-  Future<SetLoopModeResponse> setLoopMode(SetLoopModeRequest r) async => SetLoopModeResponse();
-  @override
-  Future<SetShuffleModeResponse> setShuffleMode(SetShuffleModeRequest r) async => SetShuffleModeResponse();
-  @override
-  Future<SetShuffleOrderResponse> setShuffleOrder(SetShuffleOrderRequest r) async => SetShuffleOrderResponse();
-  @override
-  Future<ConcatenatingInsertAllResponse> concatenatingInsertAll(ConcatenatingInsertAllRequest r) async =>
-      ConcatenatingInsertAllResponse();
-  @override
-  Future<ConcatenatingRemoveRangeResponse> concatenatingRemoveRange(ConcatenatingRemoveRangeRequest r) async =>
-      ConcatenatingRemoveRangeResponse();
-}
+import 'fake_audio.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -89,7 +21,7 @@ void main() {
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('com.ryanheise.audio_session'), (_) async => null);
-    JustAudioPlatform.instance = _FakeAudio();
+    JustAudioPlatform.instance = FakeAudio();
     dir = Directory.systemTemp.createTempSync('platine_lecture');
     library = {for (var i = 0; i < 20; i++) 't$i': track(i)};
   });
@@ -130,7 +62,7 @@ void main() {
     expect(b.playbackState.value.shuffleMode, AudioServiceShuffleMode.all);
     expect(b.playbackState.value.repeatMode, AudioServiceRepeatMode.all);
     expect(b.playing, isFalse);
-    expect(_FakeAudio.last.played, isFalse);
+    expect(FakeAudio.last.played, isFalse);
 
     // L'ordre normal de la liste est gardé pour quand on coupe l'aléatoire.
     await b.setShuffleMode(AudioServiceShuffleMode.none);
