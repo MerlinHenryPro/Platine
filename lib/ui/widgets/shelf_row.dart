@@ -41,10 +41,15 @@ class ShelfRow extends StatelessWidget {
   final double sleeveSize;
   const ShelfRow({super.key, required this.theme, required this.sleeves, required this.sleeveSize});
 
+  static const _gap = 14.0;
+
+  /// Hauteur d'une étagère pour des pochettes de taille [sleeveSize].
+  static double heightFor(double sleeveSize) => _gap + sleeveSize + WoodPlank.totalHeight();
+
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.only(top: _gap),
       child: Column(
         children: [
           Padding(

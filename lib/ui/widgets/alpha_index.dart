@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -69,7 +70,16 @@ class AlphaScroll extends StatelessWidget {
   /// Lettre → position du premier élément (dans l'ordre d'affichage).
   final Map<String, int>? positions;
   final void Function(int index) onJump;
-  const AlphaScroll({super.key, required this.child, required this.positions, required this.onJump});
+
+  /// Défilement de la liste, pour que la molette marche aussi au-dessus des lettres.
+  final ScrollController controller;
+  const AlphaScroll({
+    super.key,
+    required this.child,
+    required this.positions,
+    required this.onJump,
+    required this.controller,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +96,13 @@ class AlphaScroll extends StatelessWidget {
           top: 4,
           bottom: 96,
           width: 26,
-          child: _LetterColumn(letters: p.keys.toList(), onLetter: (l) => onJump(p[l]!)),
+          child: _LetterColumn(
+            letters: p.keys.toList(),
+            onLetter: (l) => onJump(p[l]!),
+            onWheel: (dy) {
+              if (controller.hasClients) controller.position.pointerScroll(dy);
+            },
+          ),
         ),
       ],
     );
@@ -96,7 +112,8 @@ class AlphaScroll extends StatelessWidget {
 class _LetterColumn extends StatefulWidget {
   final List<String> letters;
   final void Function(String letter) onLetter;
-  const _LetterColumn({required this.letters, required this.onLetter});
+  final void Function(double dy) onWheel;
+  const _LetterColumn({required this.letters, required this.onLetter, required this.onWheel});
 
   @override
   State<_LetterColumn> createState() => _LetterColumnState();
@@ -105,6 +122,9 @@ class _LetterColumn extends StatefulWidget {
 class _LetterColumnState extends State<_LetterColumn> {
   String? _active;
   double _activeY = 0;
+
+  /// Doigt (ou souris) qui tient la barre.
+  int? _pointer;
 
   void _pick(double dy, double height) {
     final n = widget.letters.length;
@@ -119,7 +139,11 @@ class _LetterColumnState extends State<_LetterColumn> {
     widget.onLetter(l);
   }
 
-  void _release() => setState(() => _active = null);
+  void _release(PointerEvent e) {
+    if (e.pointer != _pointer) return;
+    _pointer = null;
+    setState(() => _active = null);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -130,56 +154,74 @@ class _LetterColumnState extends State<_LetterColumn> {
         final n = widget.letters.length;
         // Trop de lettres pour la hauteur : on en montre une sur deux (toutes restent accessibles au glisser).
         final step = (n * 14 > h) ? 2 : 1;
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (d) => _pick(d.localPosition.dy, h),
-          onTapUp: (_) => _release(),
-          onVerticalDragStart: (d) => _pick(d.localPosition.dy, h),
-          onVerticalDragUpdate: (d) => _pick(d.localPosition.dy, h),
-          onVerticalDragEnd: (_) => _release(),
-          onVerticalDragCancel: _release,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: _active != null ? 0.35 : 0.18),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    for (var i = 0; i < n; i += step)
-                      Text(
-                        widget.letters[i],
-                        style: theme.body(
-                          11,
-                          weight: FontWeight.w700,
-                          color: widget.letters[i] == _active ? theme.neon : theme.paper.withValues(alpha: 0.8),
-                        ),
-                      ),
-                  ],
-                ),
+        // La barre prend le doigt dès qu'il se pose : sinon un geste un peu de
+        // travers part aux onglets (glissement horizontal) et rien ne défile.
+        return Listener(
+          onPointerDown: (e) {
+            if (_pointer != null || e.buttons & kPrimaryButton == 0) return;
+            _pointer = e.pointer;
+            _pick(e.localPosition.dy, h);
+          },
+          onPointerMove: (e) {
+            if (e.pointer == _pointer) _pick(e.localPosition.dy, h);
+          },
+          onPointerUp: _release,
+          onPointerCancel: _release,
+          onPointerSignal: (e) {
+            if (e is! PointerScrollEvent) return;
+            GestureBinding.instance.pointerSignalResolver.register(e, (_) => widget.onWheel(e.scrollDelta.dy));
+          },
+          child: RawGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            gestures: {
+              EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                EagerGestureRecognizer.new,
+                (_) {},
               ),
-              // Bulle avec la lettre choisie, à gauche du doigt.
-              if (_active != null)
-                Positioned(
-                  right: 40,
-                  top: (_activeY - 28).clamp(-10.0, h - 46),
-                  child: Container(
-                    width: 56,
-                    height: 56,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2A201B),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: theme.neon, width: 2),
-                      boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 10)],
-                    ),
-                    child: Text(_active!, style: theme.display(28, color: theme.neon)),
+            },
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: _active != null ? 0.35 : 0.18),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      for (var i = 0; i < n; i += step)
+                        Text(
+                          widget.letters[i],
+                          style: theme.body(
+                            11,
+                            weight: FontWeight.w700,
+                            color: widget.letters[i] == _active ? theme.neon : theme.paper.withValues(alpha: 0.8),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-            ],
+                // Bulle avec la lettre choisie, à gauche du doigt.
+                if (_active != null)
+                  Positioned(
+                    right: 40,
+                    top: (_activeY - 28).clamp(-10.0, h - 46),
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2A201B),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: theme.neon, width: 2),
+                        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 10)],
+                      ),
+                      child: Text(_active!, style: theme.display(28, color: theme.neon)),
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -218,6 +260,7 @@ class _AlphaListViewState extends State<AlphaListView> {
 
   @override
   Widget build(BuildContext context) => AlphaScroll(
+    controller: _scroll,
     positions: widget.positions,
     onJump: (i) {
       if (!_scroll.hasClients) return;
