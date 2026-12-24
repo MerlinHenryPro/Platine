@@ -26,13 +26,14 @@ class Mp3Service {
 
   /// Convertit [path] en MP3 dans le même dossier, supprime l'original et renvoie le
   /// nouveau chemin. En cas d'échec, une exception est levée et l'original est intact.
-  Future<String> convert(String path, {void Function(double)? onProgress}) async {
+  /// [duration] : durée connue, utilisée quand le fichier ne l'indique pas.
+  Future<String> convert(String path, {Duration? duration, void Function(double)? onProgress}) async {
     if (path.toLowerCase().endsWith('.mp3')) return path;
     final target = '${path.replaceFirst(RegExp(r'\.[^./\\]+$'), '')}.mp3';
     final part = File('$target.part');
     try {
       if (Platform.isAndroid) {
-        await _convertAndroid(path, part, onProgress);
+        await _convertAndroid(path, part, duration, onProgress);
       } else {
         await _convertFfmpeg(path, part, onProgress);
       }
@@ -56,13 +57,14 @@ class Mp3Service {
 
   // ---------- Android ----------
 
-  Future<void> _convertAndroid(String path, File out, void Function(double)? onProgress) async {
+  Future<void> _convertAndroid(String path, File out, Duration? duration, void Function(double)? onProgress) async {
     final info = (await _pcm.invokeMapMethod<String, Object?>('open', {'path': path}))!;
     final id = info['id'];
     try {
       final rate = info['rate'] as int;
       final channels = info['channels'] as int;
-      final seconds = (info['durationUs'] as int) / 1e6;
+      final fileUs = info['durationUs'] as int;
+      final seconds = (fileUs > 0 ? fileUs : duration?.inMicroseconds ?? 0) / 1e6;
       final kbps = seconds > 0 ? await File(path).length() * 8 / 1000 / seconds : null;
       final frames = await encodePcm(
         () async => await _pcm.invokeMethod<Uint8List>('read', {'id': id}) ?? Uint8List(0),
@@ -75,7 +77,7 @@ class Mp3Service {
         },
       );
       // Un décodage interrompu ne doit pas remplacer le morceau par une version tronquée.
-      if (seconds > 0 && frames / rate < seconds * 0.98 - 1) {
+      if (seconds > 0 && frames / rate < seconds * 0.98 - 2) {
         throw Exception('conversion incomplète (${frames ~/ rate} s sur ${seconds.round()})');
       }
     } finally {

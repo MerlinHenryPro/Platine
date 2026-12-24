@@ -456,14 +456,16 @@ tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }
 }
 
 /// Windows : audio_service_win compile avec /await (coroutines « experimental ») que
-/// les derniers Visual Studio refusent sans cette définition.
+/// les derniers Visual Studio refusent sans cette définition. L'encodeur MP3 (flutter_lame)
+/// demande une version de CMake que CMake 4 n'accepte plus sans CMAKE_POLICY_VERSION_MINIMUM.
 void _windows() {
   final cmake = File('windows/CMakeLists.txt');
   if (!cmake.existsSync()) return;
   var s = cmake.readAsStringSync();
   if (s.contains('_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS')) return;
   s = s.replaceFirstMapped(RegExp(r'project\([^)]*\)'),
-      (m) => '${m[0]}\nadd_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)');
+      (m) => '${m[0]}\nset(CMAKE_POLICY_VERSION_MINIMUM 3.5)'
+          '\nadd_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)');
   cmake.writeAsStringSync(s);
   stdout.writeln('windows/CMakeLists.txt : coroutines expérimentales autorisées.');
 }

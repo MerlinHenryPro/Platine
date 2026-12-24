@@ -185,7 +185,8 @@ class YoutubeService {
 
     var file = path;
     try {
-      file = await _mp3.convert(path, onProgress: onProgress == null ? null : (p) => onProgress(0.85 + p * 0.15));
+      file = await _mp3.convert(path,
+          duration: video?.duration ?? hint?.duration, onProgress: onProgress == null ? null : (p) => onProgress(0.85 + p * 0.15));
     } catch (e) {
       debugPrint('Conversion en MP3 impossible : $e');
     }
