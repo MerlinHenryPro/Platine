@@ -125,7 +125,6 @@ class Mp3Service {
 
   /// Encode en MP3 le son PCM 16 bits entrelacé fourni par [read] (bloc vide = fin).
   /// Renvoie le nombre d'échantillons par canal.
-  @visibleForTesting
   static Future<int> encodePcm(
     Future<Uint8List> Function() read,
     File out, {

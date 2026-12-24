@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/track.dart';
 import 'library_service.dart';
 import 'mp3_service.dart';
+import 'tag_writer.dart';
 
 String _ext(String path) => path.split('.').last.toLowerCase();
 
@@ -61,7 +62,18 @@ class AudioTags {
       } catch (_) {}
     }
     if (!_isImage(cover)) cover = m?.pictures.firstOrNull?.bytes;
-    String? text(String? s) => s == null || s.trim().isEmpty ? null : s.trim();
+    String? text(String? s) {
+      if (s == null || s.trim().isEmpty) return null;
+      if (_ext(path) == 'wav' && s.codeUnits.every((c) => c < 256)) {
+        // Beaucoup de WAV sont tagués en UTF-8, que la bibliothèque lit comme du Latin-1.
+        try {
+          return utf8.decode(latin1.encode(s)).trim();
+        } on FormatException {
+          // Vraiment du Latin-1.
+        }
+      }
+      return s.trim();
+    }
     return AudioTags(
       title: text(t?.title) ?? text(m?.title),
       artist: (t?.artist == 'Artiste inconnu' ? null : text(t?.artist)) ?? text(artist),
@@ -414,7 +426,7 @@ class ConvertService extends ChangeNotifier {
         }
       }
       final proc = await Process.start(ffmpeg, [
-        '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+        '-hide_banner', '-loglevel', 'level+verbose', '-nostdin', '-y',
         '-i', source,
         ...extra,
         '-map', '0:a:0',
@@ -438,19 +450,23 @@ class ConvertService extends ChangeNotifier {
       if (cancel.cancelled) proc.kill();
       const text = Utf8Decoder(allowMalformed: true);
       final errors = proc.stderr.transform(text).join();
-      var done = 0.0;
       await for (final line in proc.stdout.transform(text).transform(const LineSplitter())) {
         final us = line.startsWith('out_time_us=') ? int.tryParse(line.substring(12)) : null;
-        if (us == null) continue;
-        done = us / 1e6;
-        if (seconds > 0) onProgress?.call((done / seconds).clamp(0, 1).toDouble());
+        if (us != null && seconds > 0) onProgress?.call((us / 1e6 / seconds).clamp(0, 1).toDouble());
       }
       final code = await proc.exitCode;
       cancel._running.remove(proc);
       cancel.check();
-      final problems = (await errors).trim();
-      if (code != 0) throw Exception('ffmpeg a échoué (code $code) : ${problems.split('\n').last}');
-      return problems.isEmpty && _sameLength(done, seconds);
+      final log = await errors;
+      final problems = log.split('\n').where((l) => l.contains('[error]') || l.contains('[fatal]')).toList();
+      if (code != 0) {
+        final why = problems.isEmpty ? '' : ' : ${problems.last.replaceAll(RegExp(r'\[[^\]]*\] ?'), '').trim()}';
+        throw Exception('ffmpeg a échoué (code $code)$why');
+      }
+      // Bilan de ffmpeg : « … 0 decode errors (882000 samples) ».
+      final samples = int.tryParse(RegExp(r'frames decoded.*?\((\d+) samples\)').firstMatch(log)?[1] ?? '') ?? 0;
+      final rate = int.tryParse(RegExp(r'(\d+) Hz').firstMatch(audio)?[1] ?? '') ?? 0;
+      return problems.isEmpty && rate > 0 && _sameLength(samples / rate, seconds);
     } finally {
       try {
         await tmp?.delete(recursive: true);
@@ -517,8 +533,7 @@ class ConvertService extends ChangeNotifier {
     } finally {
       await _pcm.invokeMethod<void>('close', {'id': id});
     }
-    if (format.ext == 'm4a') await Isolate.run(() => writeMp4Tags(out, tags));
-    if (format.ext == 'mp3' || format.ext == 'flac') await Isolate.run(() => _writeTags(out, tags));
+    if (format.ext != 'wav') await Isolate.run(() => writeTags(out, tags));
     return _sameLength(frames / rate, seconds);
   }
 
@@ -626,109 +641,21 @@ class ConvertService extends ChangeNotifier {
     }
   }
 
-  static void _writeTags(File out, AudioTags t) {
-    updateMetadata(out, (m) {
-      m.setTitle(t.title);
-      m.setArtist(t.artist);
-      m.setAlbum(t.album);
-      m.setTrackNumber(t.trackNumber);
-      m.setYear(t.year == null ? null : DateTime(t.year!));
-      m.setGenres([?t.genre]);
-      m.setLyrics(t.lyrics);
-      if (m is Mp3Metadata) m.bandOrOrchestra = t.albumArtist;
-      if (m is VorbisMetadata) m.albumArtist = [?t.albumArtist];
-      if (t.cover != null) {
-        m.setPictures([Picture(t.cover!, t.coverIsPng ? 'image/png' : 'image/jpeg', PictureType.coverFront)]);
-      }
-    });
-  }
-
-  /// Ajoute les tags iTunes à un MP4. Celui d'Android n'a pas de bloc de tags, et
-  /// audio_metadata_reader ne sait que modifier un bloc existant.
+  /// Tags d'un MP3, M4A ou FLAC sorti des encodeurs du téléphone, qui n'en ont aucun.
   @visibleForTesting
-  static void writeMp4Tags(File file, AudioTags t) {
-    List<int> u32(int v) => [v >> 24 & 255, v >> 16 & 255, v >> 8 & 255, v & 255];
-    List<int> box(String type, List<int> data) => [...u32(data.length + 8), ...latin1.encode(type), ...data];
-    List<int> tag(String type, int kind, List<int> value) =>
-        box(type, box('data', [...u32(kind), 0, 0, 0, 0, ...value]));
-    List<int> text(String type, String? v) => v == null ? const [] : tag(type, 1, utf8.encode(v));
-    final udta = box('udta', box('meta', [
-      0, 0, 0, 0,
-      ...box('hdlr', [...u32(0), ...u32(0), ...latin1.encode('mdirappl'), ...List.filled(9, 0)]),
-      ...box('ilst', [
-        ...text('©nam', t.title),
-        ...text('©ART', t.artist),
-        ...text('aART', t.albumArtist),
-        ...text('©alb', t.album),
-        ...text('©gen', t.genre),
-        ...text('©day', t.year?.toString()),
-        ...text('©lyr', t.lyrics),
-        if (t.trackNumber != null) ...tag('trkn', 0, [0, 0, t.trackNumber! >> 8 & 255, t.trackNumber! & 255, 0, 0, 0, 0]),
-        if (t.cover != null) ...tag('covr', t.coverIsPng ? 14 : 13, t.cover!),
-      ]),
-    ]));
-
-    final bytes = file.readAsBytesSync();
-    final data = ByteData.sublistView(bytes);
-    // (type, début, contenu, fin) des blocs contenus entre deux positions.
-    Iterable<(String, int, int, int)> boxes(int from, int to) sync* {
-      while (from + 8 <= to) {
-        var size = data.getUint32(from);
-        var head = 8;
-        if (size == 1) {
-          size = data.getUint64(from + 8);
-          head = 16;
-        } else if (size == 0) {
-          size = to - from;
-        }
-        if (size < head || from + size > to) throw const FormatException('MP4 illisible');
-        yield (latin1.decode(bytes.sublist(from + 4, from + 8)), from, from + head, from + size);
-        from += size;
-      }
-    }
-
-    final top = boxes(0, bytes.length).toList();
-    final moov = top.firstWhere((b) => b.$1 == 'moov');
-    final kept = BytesBuilder();
-    for (final b in boxes(moov.$3, moov.$4)) {
-      if (b.$1 != 'udta') kept.add(Uint8List.sublistView(bytes, b.$2, b.$4));
-    }
-    final delta = 8 + kept.length + udta.length - (moov.$4 - moov.$2);
-
-    // Les adresses des morceaux de son placés après « moov » se décalent d'autant.
-    final body = kept.takeBytes();
-    final view = ByteData.sublistView(body);
-    void shift(int from, int to) {
-      while (from + 8 <= to) {
-        final size = view.getUint32(from);
-        if (size < 8 || from + size > to) throw const FormatException('MP4 illisible');
-        final type = latin1.decode(body.sublist(from + 4, from + 8));
-        if (const {'trak', 'mdia', 'minf', 'stbl'}.contains(type)) {
-          shift(from + 8, from + size);
-        } else if (type == 'stco' || type == 'co64') {
-          final wide = type == 'co64';
-          final count = view.getUint32(from + 12);
-          for (var i = 0; i < count; i++) {
-            final at = from + 16 + i * (wide ? 8 : 4);
-            final offset = wide ? view.getUint64(at) : view.getUint32(at);
-            if (offset < moov.$4) continue;
-            wide ? view.setUint64(at, offset + delta) : view.setUint32(at, offset + delta);
-          }
-        }
-        from += size;
-      }
-    }
-
-    shift(0, body.length);
-    final out = file.openSync(mode: FileMode.write);
-    try {
-      out.writeFromSync(bytes, 0, moov.$2);
-      out.writeFromSync([...u32(8 + body.length + udta.length), ...latin1.encode('moov')]);
-      out.writeFromSync(body);
-      out.writeFromSync(udta);
-      out.writeFromSync(bytes, moov.$4);
-    } finally {
-      out.closeSync();
-    }
-  }
+  static void writeTags(File out, AudioTags t) => writeTagsToFile(
+    out,
+    TagEdit(
+      TagField.values.toSet(),
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      albumArtist: t.albumArtist,
+      trackNumber: t.trackNumber,
+      year: t.year,
+      genre: t.genre,
+      cover: t.cover,
+      lyrics: t.lyrics,
+    ),
+  );
 }

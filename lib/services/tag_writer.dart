@@ -28,6 +28,9 @@ class TagEdit {
   final int? trackNumber, year;
   final Uint8List? cover;
 
+  /// Paroles à ajouter (fichier tout juste converti) ; null = celles du fichier sont gardées.
+  final String? lyrics;
+
   const TagEdit(
     this.fields, {
     this.title,
@@ -38,6 +41,7 @@ class TagEdit {
     this.year,
     this.genre,
     this.cover,
+    this.lyrics,
   });
 
   bool has(TagField f) => fields.contains(f);
@@ -269,6 +273,7 @@ Uint8List _buildId3(List<_Frame> old, int version, TagEdit e) {
     if (e.has(TagField.trackNumber)) 'TRCK',
     if (e.has(TagField.year)) ...['TYER', 'TDRC', 'TDAT', 'TIME'],
     if (e.has(TagField.genre)) 'TCON',
+    if (e.lyrics != null) 'USLT',
   };
   bool dropped(_Frame f) {
     if (replaced.contains(f.id)) return true;
@@ -305,6 +310,13 @@ Uint8List _buildId3(List<_Frame> old, int version, TagEdit e) {
   }
   if (e.has(TagField.year)) add(version == 4 ? 'TDRC' : 'TYER', e.year?.toString().padLeft(4, '0'));
   if (e.has(TagField.genre)) add('TCON', e.genre);
+  if (e.lyrics != null) {
+    // Encodage, langue inconnue, description vide, puis les paroles.
+    final units = e.lyrics!.codeUnits;
+    out.add(_Frame('USLT', Uint8List(2), Uint8List.fromList(version == 4
+        ? [3, ...latin1.encode('und'), 0, ...utf8.encode(e.lyrics!)]
+        : [1, ...latin1.encode('und'), 0xFF, 0xFE, 0, 0, 0xFF, 0xFE, for (final c in units) ...[c & 0xFF, c >> 8]])));
+  }
   final c = e.cover;
   if (e.has(TagField.cover) && c != null) {
     final head = [0, ...latin1.encode(_isPng(c) ? 'image/png' : 'image/jpeg'), 0, 3, 0];
@@ -497,6 +509,7 @@ Uint8List _buildIlst(Uint8List old, TagEdit e) {
     if (e.has(TagField.year)) '©day',
     if (e.has(TagField.genre)) ...['©gen', 'gnre'],
     if (e.has(TagField.cover)) 'covr',
+    if (e.lyrics != null) '©lyr',
   };
   final out = BytesBuilder(copy: false);
   void add(String type, int kind, List<int> value) =>
@@ -519,6 +532,7 @@ Uint8List _buildIlst(Uint8List old, TagEdit e) {
   if (e.has(TagField.albumArtist)) text('aART', e.albumArtist);
   if (e.has(TagField.year)) text('©day', e.year?.toString());
   if (e.has(TagField.genre)) text('©gen', e.genre);
+  text('©lyr', e.lyrics);
   final n = e.trackNumber;
   if (e.has(TagField.trackNumber) && n != null) add('trkn', 0, [0, 0, n >> 8 & 0xFF, n & 0xFF, ...total, 0, 0]);
   final c = e.cover;
@@ -610,6 +624,7 @@ Uint8List _buildComments(Uint8List? old, TagEdit e) {
     if (e.has(TagField.year)) ...['DATE', 'YEAR'],
     if (e.has(TagField.genre)) 'GENRE',
     if (e.has(TagField.cover)) ...['METADATA_BLOCK_PICTURE', 'COVERART', 'COVERARTMIME'],
+    if (e.lyrics != null) 'LYRICS',
   };
   if (old != null) {
     final data = ByteData.sublistView(old);
@@ -641,6 +656,7 @@ Uint8List _buildComments(Uint8List? old, TagEdit e) {
   add(TagField.trackNumber, 'TRACKNUMBER', e.trackNumber?.toString());
   add(TagField.year, 'DATE', e.year?.toString());
   add(TagField.genre, 'GENRE', e.genre);
+  if (e.lyrics != null) kept.add(utf8.encode('LYRICS=${e.lyrics}'));
 
   final out = BytesBuilder(copy: false)
     ..add(le(vendor.length))

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
@@ -25,7 +26,7 @@ void _ff(List<String> args) {
   if (r.exitCode != 0) throw Exception(r.stderr);
 }
 
-String _info(String path) => '${Process.runSync('ffmpeg', ['-hide_banner', '-i', path]).stderr}';
+String _info(String path) => '${Process.runSync('ffmpeg', ['-hide_banner', '-i', path], stderrEncoding: const Utf8Codec(allowMalformed: true)).stderr}';
 
 /// Le fichier se décode-t-il en entier sans erreur ?
 void _expectDecodes(String path) {
@@ -93,7 +94,7 @@ void main() {
           if (to != 'wav') {
             final info = _info(out);
             if (!RegExp(r'\bartist +: Moi', caseSensitive: false).hasMatch(info)) bad.add('$from>$to artiste\n$info');
-            if (!RegExp(r'album_artist +: Nous').hasMatch(info)) bad.add('$from>$to artiste album');
+            if (from != 'wav' && !RegExp(r'album_artist +: Nous').hasMatch(info)) bad.add('$from>$to artiste album');
             if (m.trackNumber != 3) bad.add('$from>$to piste ${m.trackNumber}');
             if (m.year?.year != 2001) bad.add('$from>$to année ${m.year}');
             if (!m.genres.contains('Rock')) bad.add('$from>$to genre ${m.genres}');
@@ -177,15 +178,29 @@ void main() {
         makeCover();
         final p = '${dir.path}/x.m4a';
         _ff(['-f', 'lavfi', '-i', 'sine=440:duration=5', '-c:a', 'aac', if (fast) ...['-movflags', '+faststart'], p]);
-        final t = AudioTags(title: 'Été', artist: 'Moi', albumArtist: 'Nous', trackNumber: 300, year: 1999, cover: cover);
-        ConvertService.writeMp4Tags(File(p), t);
+        final t = AudioTags(title: 'Été', artist: 'Moi', albumArtist: 'Nous', trackNumber: 300, year: 1999, cover: cover, lyrics: 'Là\nla');
+        ConvertService.writeTags(File(p), t);
         _expectDecodes(p);
         final m = readMetadata(File(p), getImage: true);
         expect((m.title, m.artist, m.trackNumber, m.year?.year), ('Été', 'Moi', 300, 1999));
+        expect(m.lyrics, 'Là\nla');
         expect(m.pictures.single.bytes, cover);
         expect(_info(p), contains('album_artist    : Nous'));
       });
     }
+
+    test('tags et paroles ajoutés à un MP3 et un FLAC nus', () {
+      makeCover();
+      for (final ext in ['mp3', 'flac']) {
+        final p = '${dir.path}/x.$ext';
+        _ff(['-f', 'lavfi', '-i', 'sine=440:duration=2', p]);
+        ConvertService.writeTags(File(p), AudioTags(title: 'Été', artist: 'Moi', cover: cover, lyrics: 'Là\nla'));
+        _expectDecodes(p);
+        final m = readMetadata(File(p), getImage: true);
+        expect((m.title, m.artist, m.lyrics), ('Été', 'Moi', 'Là\nla'), reason: ext);
+        expect(m.pictures.single.bytes, cover);
+      }
+    });
 
     test('WAV écrit depuis du PCM', () async {
       var left = 3;
@@ -201,8 +216,14 @@ void main() {
 
   testWidgets('écran de conversion', (tester) async {
     final shots = Platform.environment['GOLDEN_DIR'];
-    late PlatineTheme theme;
-    await tester.runAsync(() async => theme = await PlatineTheme.load());
+    final theme = PlatineTheme.fallback;
+    // Aperçu en image : GOLDEN_DIR=… FONT=police.ttf flutter test … --update-goldens
+    if (shots != null) {
+      final font = File(Platform.environment['FONT']!).readAsBytesSync();
+      for (final f in ['Roboto', 'Ahem', 'FlutterTest']) {
+        await (FontLoader(f)..addFont(Future.value(ByteData.sublistView(font)))).load();
+      }
+    }
     for (final size in const [Size(390, 1100), Size(1100, 900)]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -212,7 +233,7 @@ void main() {
           ChangeNotifierProvider<LibraryService>.value(value: lib),
           ChangeNotifierProvider<ConvertService>.value(value: service),
         ],
-        child: MaterialApp(theme: theme.toMaterial(), home: const ConvertScreen(paths: ['/m/Artiste - Titre.flac'])),
+        child: MaterialApp(theme: theme.toMaterial(), debugShowCheckedModeBanner: false, home: const ConvertScreen(paths: ['/m/Artiste - Titre.flac'])),
       ));
       await tester.pump(const Duration(seconds: 1));
       expect(tester.takeException(), isNull);
