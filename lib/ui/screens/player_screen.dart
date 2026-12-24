@@ -18,6 +18,7 @@ import '../widgets/scrubber.dart';
 import '../widgets/vinyl_disc.dart';
 import '../widgets/track_tile.dart' show formatDuration;
 import 'artist_screen.dart';
+import 'cast_sheet.dart';
 import 'lyrics_screen.dart';
 import 'queue_sheet.dart';
 import 'sleeve_screen.dart';
@@ -280,7 +281,7 @@ class _TurntableState extends State<Turntable> with SingleTickerProviderStateMix
       _shown = state;
       _idleFrames = 0;
       setState(() {});
-    } else if (!_audio.player.playing && !_scrub.engaged && ++_idleFrames > 30) {
+    } else if (!_audio.playing && !_scrub.engaged && ++_idleFrames > 30) {
       // À l'arrêt depuis une demi-seconde : plus aucune image calculée.
       _ticker.muted = true;
     }
@@ -571,10 +572,10 @@ class _ClassicControlsState extends State<ClassicControls> {
             ),
             const SizedBox(height: 8),
             StreamBuilder<Duration>(
-              stream: audio.player.positionStream,
+              stream: audio.positionStream,
               builder: (context, snap) {
                 final pos = snap.data ?? Duration.zero;
-                final dur = audio.player.duration ?? Duration.zero;
+                final dur = audio.duration ?? Duration.zero;
                 final maxMs = dur.inMilliseconds.toDouble().clamp(1.0, double.infinity);
                 final value = (_dragValue ?? pos.inMilliseconds.toDouble()).clamp(0.0, maxMs);
                 return Column(
@@ -663,6 +664,8 @@ class _ClassicControlsState extends State<ClassicControls> {
                 );
               },
             ),
+            const SizedBox(height: 4),
+            const CastButton(label: true),
           ],
         ),
       ),

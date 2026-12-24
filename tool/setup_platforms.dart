@@ -72,6 +72,13 @@ void _android() {
     manifest.writeAsStringSync(m);
   }
 
+  // Recherche des enceintes (Google Cast, DLNA) : recevoir les réponses multicast.
+  if (!m.contains('CHANGE_WIFI_MULTICAST_STATE')) {
+    m = m.replaceFirstMapped(RegExp(r'<manifest[^>]*>'),
+        (x) => '${x[0]}\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>');
+    manifest.writeAsStringSync(m);
+  }
+
   // Synchro en arrière-plan : petit service natif de premier plan (PlatineKeepAlive.kt)
   // qui garde Platine joignable quand l'appli est réduite. Il ne lance pas de second
   // moteur Flutter (contrairement à flutter_foreground_task, qui doublait la mémoire
@@ -191,6 +198,15 @@ class MainActivity : AudioServiceActivity() {
                     "start" -> result.success(PlatineKeepAlive.start(applicationContext))
                     "stop" -> {
                         PlatineKeepAlive.stop(applicationContext)
+                        result.success(null)
+                    }
+                    // Enceintes du réseau : recherche, puis diffusion écran éteint.
+                    "holdDiscovery" -> {
+                        PlatineCastLocks.discovery(applicationContext, call.arguments == true)
+                        result.success(null)
+                    }
+                    "holdCast" -> {
+                        PlatineCastLocks.cast(applicationContext, call.arguments == true)
                         result.success(null)
                     }
                     "batteryOptimized" -> {
@@ -1047,6 +1063,46 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+
+/** Garde le Wi-Fi utilisable pendant la recherche d'enceintes et pendant une diffusion. */
+object PlatineCastLocks {
+    private var multicast: WifiManager.MulticastLock? = null
+    private var wifi: WifiManager.WifiLock? = null
+    private var cpu: PowerManager.WakeLock? = null
+
+    private fun manager(context: Context) = context.getSystemService(Context.WIFI_SERVICE) as WifiManager
+
+    /** Sans ce verrou, Android jette les réponses envoyées à tout le réseau. */
+    fun discovery(context: Context, on: Boolean) {
+        try {
+            val lock = multicast ?: manager(context).createMulticastLock("platine:cast").also {
+                it.setReferenceCounted(false)
+                multicast = it
+            }
+            if (on) lock.acquire() else lock.release()
+        } catch (_: Throwable) {}
+    }
+
+    /** L'enceinte lit le fichier sur le téléphone : le Wi-Fi ne doit pas s'endormir. */
+    fun cast(context: Context, on: Boolean) {
+        try {
+            @Suppress("DEPRECATION")
+            val w = wifi ?: manager(context).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "platine:cast").also {
+                it.setReferenceCounted(false)
+                wifi = it
+            }
+            if (on) w.acquire() else w.release()
+        } catch (_: Throwable) {}
+        try {
+            val c = cpu ?: context.getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "platine:cast").also {
+                    it.setReferenceCounted(false)
+                    cpu = it
+                }
+            if (on) c.acquire() else c.release()
+        } catch (_: Throwable) {}
+    }
+}
 
 class PlatineKeepAlive : Service() {
     companion object {
