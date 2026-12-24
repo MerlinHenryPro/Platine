@@ -106,6 +106,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _optimizeCovers() async {
+    final lib = context.read<LibraryService>();
+    var inFiles = true;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setDialog) => AlertDialog(
+          title: const Text('Optimiser toutes les pochettes ?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Les pochettes trop lourdes sont réduites à 800 px au plus. Les autres ne changent pas.\n\n'
+                  'Platine garde les originales : « Restaurer les infos d\'avant », dans les infos d\'un morceau, '
+                  'les remet en place.',
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: inFiles,
+                  onChanged: (v) => setDialog(() => inFiles = v ?? true),
+                  title: const Text('Remplacer aussi l\'image dans les fichiers audio'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Annuler')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Optimiser')),
+          ],
+        ),
+      ),
+    );
+    if (go != true || !mounted) return;
+    if (inFiles && lib.tracks.any(lib.needsFileAccess) && !await lib.hasFileWriteAccess()) {
+      if (!mounted) return;
+      await askFileWriteAccess(context);
+    }
+    await lib.optimizeAllCovers(writeToFiles: inFiles);
+  }
+
+  static String _coverBatchText(CoverBatch b) {
+    if (b.running) {
+      return b.cancelled ? 'Arrêt…' : 'Pochettes : ${b.done} sur ${b.total}';
+    }
+    final stopped = b.cancelled ? 'Arrêté. ' : '';
+    if (b.covers == 0) return '${stopped}Aucune pochette à alléger.';
+    final s = b.covers > 1 ? 's' : '';
+    final mb = (b.savedBytes / (1 << 20)).toStringAsFixed(1).replaceAll('.', ',');
+    return '$stopped${b.covers} pochette$s allégée$s ($mb Mo de moins), '
+        'pour ${b.tracks} morceau${b.tracks > 1 ? 'x' : ''}.'
+        '${b.notWritten > 0 ? ' ${b.notWritten} fichier${b.notWritten > 1 ? 's' : ''} non modifié${b.notWritten > 1 ? 's' : ''} '
+            '(WAV, OGG, Opus, fichier protégé ou accès non autorisé).' : ''}';
+  }
+
   Future<void> _autoFillAll() async {
     final lib = context.read<LibraryService>();
     final todo = lib.tracks.where(lib.needsInfo).toList();
@@ -367,6 +423,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     if (_fillStatus != null) ...[
                       const SizedBox(height: 12),
                       Text(_fillStatus!, style: theme.body(15)),
+                    ],
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton.tonal(
+                          onPressed: lib.coverBatch?.running ?? false ? null : _optimizeCovers,
+                          child: const Text('Optimiser toutes les pochettes pour mobile'),
+                        ),
+                        if (lib.coverBatch case final b? when b.running && !b.cancelled)
+                          TextButton(onPressed: lib.cancelCoverBatch, child: const Text('Arrêter')),
+                      ],
+                    ),
+                    if (lib.coverBatch case final b?) ...[
+                      const SizedBox(height: 12),
+                      if (b.running) LinearProgressIndicator(value: b.total == 0 ? null : b.done / b.total),
+                      const SizedBox(height: 8),
+                      Text(_coverBatchText(b), style: theme.body(15)),
                     ],
                   ],
                 ),
