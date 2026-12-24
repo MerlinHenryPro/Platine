@@ -57,6 +57,7 @@ class _CassetteRackState extends State<CassetteRack> {
       builder: (context, c) {
         final cols = _cols(c.maxWidth);
         return AlphaScroll(
+          controller: _scroll,
           positions: name == null ? null : alphaPositions<Track>(tracks, name),
           onJump: (i) {
             if (!_scroll.hasClients) return;

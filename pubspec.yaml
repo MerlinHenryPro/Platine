@@ -34,6 +34,9 @@ dependencies:
   image: ^4.0.0
   # Appel direct à Windows pour montrer un fichier dans l'explorateur
   ffi: ^2.1.0
+  # Diffusion vers les enceintes : description des appareils DLNA, flux d'état
+  xml: ^6.5.0
+  rxdart: ^0.28.0
   # Téléchargement YouTube (mobile, et secours sur PC si yt-dlp est absent)
   youtube_explode_dart: ^3.1.0
   # Connexion YouTube intégrée (Android) pour récupérer les cookies utilisés par yt-dlp
@@ -47,6 +50,8 @@ dev_dependencies:
   integration_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # Lecteur factice pour tester la diffusion sans son
+  just_audio_platform_interface: ^4.6.0
 
 flutter:
   uses-material-design: true

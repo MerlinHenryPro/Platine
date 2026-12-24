@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../services/audio_handler.dart';
 import '../../theme/platine_theme.dart';
+import '../screens/cast_sheet.dart';
 import '../screens/player_screen.dart';
 import 'track_tile.dart' show formatDuration;
 import 'vinyl_disc.dart';
@@ -65,6 +66,7 @@ class MiniPlayer extends StatelessWidget {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
+                            const CastButton(),
                             _Volume(audio: audio, theme: theme),
                             IconButton(
                               tooltip: 'Ouvrir la platine',
@@ -264,7 +266,7 @@ class _ProgressState extends State<_Progress> {
   @override
   Widget build(BuildContext context) {
     final theme = widget.theme;
-    final player = widget.audio.player;
+    final player = widget.audio;
     final time = theme.body(12, color: theme.paper.withValues(alpha: 0.65));
     return RepaintBoundary(
       child: StreamBuilder<Duration>(
@@ -329,7 +331,7 @@ class _VolumeState extends State<_Volume> {
   @override
   Widget build(BuildContext context) {
     final theme = widget.theme;
-    final player = widget.audio.player;
+    final player = widget.audio;
     return StreamBuilder<double>(
       stream: player.volumeStream,
       initialData: player.volume,

@@ -17,6 +17,9 @@ on les garde sur ses appareils, et on les écoute sans abonnement ni publicité.
 - Lecteur de cassettes : les bobines tournent, on rembobine en faisant glisser la bande.
 - Lecteur classique : progression, lecture/pause, précédent/suivant, aléatoire, répétition,
   file d'attente et « à suivre ».
+- Diffusion vers les enceintes et téléviseurs du Wi-Fi (Google Home, Nest, Chromecast, Sonos et
+  autres appareils DLNA) : la musique continue au même endroit, la platine et les boutons pilotent
+  l'enceinte. Un format qu'elle ne lit pas est converti en MP3 à la volée.
 - Paroles des morceaux (tags du fichier, sinon LRCLIB).
 - Lecture en veille, notification, écran verrouillé et boutons du casque sur Android ;
   touches média et volet média Windows sur PC.
@@ -34,7 +37,7 @@ on les garde sur ses appareils, et on les écoute sans abonnement ni publicité.
 
 **Récupérer sa musique**
 - Infos trouvées en ligne : choix champ par champ (ou toutes) avant l'écriture dans le fichier ;
-  pochettes trop lourdes allégées pour mobile sur demande.
+  pochettes trop lourdes allégées pour mobile sur demande, une par une ou toute la collection.
 - Téléchargement depuis YouTube par recherche ou lien (audio d'origine, avec titre, artiste,
   album et pochette), avec connexion à son compte YouTube.
 - Conversion de fichiers ou de dossiers entiers (menu ＋ › « Convertir des fichiers audio ») vers
@@ -83,6 +86,7 @@ lib/
   models/                       Track, Sleeve (album/playlist), Playlist
   services/
     audio_handler.dart          just_audio + audio_service (écran verrouillé, casque, veille)
+    cast/                       enceintes du réseau : recherche, Google Cast, DLNA, serveur de fichiers
     library_service.dart        import, tags, regroupement pochettes/cassettes, library.json
     youtube_service.dart        recherche + téléchargement YouTube (yt-dlp / youtube_explode_dart)
   theme/platine_theme.dart      palette chargée depuis JSON, polices

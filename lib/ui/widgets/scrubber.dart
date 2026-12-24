@@ -35,7 +35,7 @@ class Scrubber {
   double get velocity => engaged ? _vel : 0;
 
   double get duration {
-    final d = audio.player.duration ?? audio.currentTrack?.duration ?? Duration.zero;
+    final d = audio.duration ?? audio.currentTrack?.duration ?? Duration.zero;
     return d.inMilliseconds / 1000.0;
   }
 
@@ -53,7 +53,7 @@ class Scrubber {
 
   void start() {
     if (!_spinning) {
-      _wasPlaying = audio.player.playing;
+      _wasPlaying = audio.playing;
       _pos = position;
       audio.pause();
     }
@@ -107,6 +107,8 @@ class Scrubber {
   }
 
   void _maybeSeek() {
+    // Une enceinte met du temps à se déplacer : on ne lui envoie que la position finale.
+    if (audio.cast != null) return;
     final now = DateTime.now();
     if (now.difference(_lastSeek).inMilliseconds > 120) {
       _lastSeek = now;
@@ -139,7 +141,7 @@ class WheelSeek extends StatelessWidget {
       onPointerSignal: (e) {
         if (e is! PointerScrollEvent || e.scrollDelta.dy == 0 || audio.currentTrack == null) return;
         final step = Duration(seconds: e.scrollDelta.dy > 0 ? 5 : -5);
-        final dur = audio.player.duration ?? Duration.zero;
+        final dur = audio.duration ?? Duration.zero;
         var to = audio.livePosition + step;
         if (to < Duration.zero) to = Duration.zero;
         if (dur > Duration.zero && to > dur) to = dur;

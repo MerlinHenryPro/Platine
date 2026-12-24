@@ -5,8 +5,10 @@ import 'dart:math';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:rxdart/rxdart.dart';
 
 import '../models/track.dart';
+import 'cast/cast_output.dart';
 import 'crash_log.dart';
 
 /// Une place dans la file de lecture.
@@ -33,6 +35,10 @@ class QueueEntry {
 ///
 /// Toute la liste (mélangée ou non) est donnée au lecteur d'un coup, quelle
 /// que soit sa taille : la file contient tous les titres.
+///
+/// Diffusion ([startCast]) : l'enceinte joue à la place du lecteur local, qui reste en
+/// pause mais garde la file et le titre en cours. L'interface doit donc passer par
+/// [playing], [livePosition], [duration]… et pas par [player].
 class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   final AudioPlayer player = AudioPlayer();
   final List<QueueEntry> _entries = [];
@@ -101,6 +107,36 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
   List<Track> get pending => List.unmodifiable(_pending);
   bool get shuffle => _shuffle;
 
+  // ---------- État de la lecture, ici ou sur une enceinte ----------
+
+  final _castSubject = BehaviorSubject<CastOutput?>.seeded(null);
+
+  /// L'enceinte qui joue à la place de cet appareil (null = lecture ici).
+  CastOutput? get cast => _castSubject.value;
+  Stream<CastOutput?> get castStream => _castSubject.stream;
+
+  bool get playing => cast?.playing ?? player.playing;
+  Duration? get duration => cast?.duration ?? player.duration;
+
+  late final Stream<Duration> positionStream = Rx.defer(
+    () => _castSubject.switchMap((c) => c == null
+        ? player.positionStream
+        : Rx.merge([Stream<void>.periodic(const Duration(milliseconds: 200)), c.changes])
+            .startWith(null)
+            .map((_) => livePosition)),
+    reusable: true,
+  );
+
+  double get volume => cast == null ? player.volume : cast!.volume ?? 1;
+
+  late final Stream<double> volumeStream = Rx.defer(
+    () => _castSubject.switchMap(
+        (c) => c == null ? player.volumeStream : c.changes.startWith(null).map((_) => volume).distinct()),
+    reusable: true,
+  );
+
+  Future<void> setVolume(double v) => cast?.setVolume(v) ?? player.setVolume(v);
+
   Track? get currentTrack {
     final i = player.currentIndex;
     if (i == null || i >= _entries.length) return null;
@@ -108,7 +144,7 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
   }
 
   /// Position interpolée en continu (utile pour faire tourner le disque à 60 i/s).
-  Duration get livePosition => player.position;
+  Duration get livePosition => cast?.position ?? player.position;
 
   static MediaItem _toItem(Track t) => MediaItem(
         id: t.id,
@@ -171,7 +207,11 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
           initialPosition: Duration.zero,
         );
         mediaItem.add(queue.value[first]);
-        unawaited(player.play()); // play() ne se termine qu'à la pause : ne pas l'attendre
+        if (cast != null) {
+          _castEntry(_entries[first]);
+        } else {
+          unawaited(player.play()); // play() ne se termine qu'à la pause : ne pas l'attendre
+        }
       });
 
   /// Lecture aléatoire d'une liste entière, en partant d'un titre au hasard.
@@ -230,8 +270,7 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
         _pending = _pending.sublist(index);
         final at = _entries.length;
         await _load(_window + 1);
-        if (at < _entries.length) await player.seek(Duration.zero, index: at);
-        unawaited(player.play());
+        if (at < _entries.length) await _playAt(at);
       });
 
   /// Vide la liste « à suivre ».
@@ -283,29 +322,152 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
     }
   }
 
-  @override
-  Future<void> play() => player.play();
+  /// Joue tout de suite la place [index] de la file, ici ou sur l'enceinte.
+  Future<void> _playAt(int index) async {
+    await player.seek(Duration.zero, index: index);
+    if (cast != null) {
+      _castEntry(_entries[index]);
+    } else {
+      unawaited(player.play());
+    }
+  }
+
+  // ---------- Diffusion vers une enceinte ----------
+
+  List<StreamSubscription<Object?>> _castSubs = [];
+
+  /// La place de la file donnée à l'enceinte. [player] suit avec un léger retard.
+  String? _castUid;
+  int _castErrors = 0;
+  double _localVolume = 1;
+
+  /// Crans des boutons de volume du téléphone pendant la diffusion.
+  static const _volumeSteps = 20;
+
+  /// Continue la lecture sur [output], au même endroit.
+  /// [play] : null = garder l'état actuel (en lecture ou en pause).
+  Future<void> startCast(CastOutput output, {bool? play}) => _serial(() async {
+        final wasPlaying = play ?? playing;
+        final position = livePosition;
+        final index = player.currentIndex;
+        await player.pause();
+        // Sur PC, changer de titre rejoue un court instant avant la pause : on coupe le son.
+        _localVolume = player.volume;
+        await player.setVolume(0);
+        _castErrors = 0;
+        _castSubject.add(output);
+        _castSubs = [
+          output.changes.listen((_) => _onCastChange()),
+          output.finished.listen((_) => _serial(() => _castNext(auto: true))),
+          output.errors.listen((_) => _serial(_onCastError)),
+        ];
+        if (index != null && index < _entries.length) {
+          _castEntry(_entries[index], position: position, play: wasPlaying);
+        }
+        _onCastChange();
+        // Les autres applis du téléphone peuvent à nouveau jouer du son.
+        unawaited(AudioSession.instance.then((s) => s.setActive(false)).catchError((Object _) => false));
+      });
+
+  /// Revient au son de cet appareil, au même endroit. [resume] : continuer à jouer
+  /// si l'enceinte jouait.
+  Future<void> stopCast({bool resume = false}) => _serial(() async {
+        final output = cast;
+        if (output == null) return;
+        final wasPlaying = output.playing;
+        final position = output.position;
+        final index = _castIndex;
+        for (final s in _castSubs) {
+          unawaited(s.cancel());
+        }
+        _castSubs = [];
+        _castSubject.add(null);
+        _castUid = null;
+        androidPlaybackInfo.add(LocalAndroidPlaybackInfo());
+        if (index >= 0) await player.seek(position, index: index);
+        await player.setVolume(_localVolume);
+        _broadcastState(player.playbackEvent);
+        if (resume && wasPlaying) unawaited(player.play());
+      });
+
+  int get _castIndex => _entries.indexWhere((e) => e.uid == _castUid);
+
+  void _castEntry(QueueEntry e, {Duration position = Duration.zero, bool play = true}) {
+    _castUid = e.uid;
+    // Pas attendu : une conversion peut durer, la file doit rester utilisable.
+    unawaited(cast!.load(e.track, position: position, play: play));
+  }
+
+  void _onCastChange() {
+    final c = cast;
+    if (c == null) return;
+    if (c.playing && !c.buffering) _castErrors = 0;
+    _broadcastState(player.playbackEvent);
+    final v = c.volume;
+    final info = RemoteAndroidPlaybackInfo(
+      volumeControlType: v == null ? AndroidVolumeControlType.fixed : AndroidVolumeControlType.absolute,
+      maxVolume: _volumeSteps,
+      volume: ((v ?? 1) * _volumeSteps).round(),
+    );
+    if (androidPlaybackInfo.valueOrNull != info) androidPlaybackInfo.add(info);
+  }
+
+  /// Titre suivant sur l'enceinte. [auto] : le précédent est arrivé au bout.
+  Future<void> _castNext({bool auto = false}) async {
+    if (cast == null) return;
+    final i = _castIndex;
+    if (i < 0) return;
+    final next = auto && _repeat == AudioServiceRepeatMode.one ? i : i + 1;
+    if (next < _entries.length) await _playAt(next);
+  }
+
+  /// Titre illisible : on passe au suivant, sans parcourir toute la file si rien ne marche.
+  Future<void> _onCastError() async {
+    if (++_castErrors < 3) await _castNext();
+  }
 
   @override
-  Future<void> pause() => player.pause();
+  Future<void> androidSetRemoteVolume(int volumeIndex) async => cast?.setVolume(volumeIndex / _volumeSteps);
+
+  @override
+  Future<void> androidAdjustRemoteVolume(AndroidVolumeDirection direction) async {
+    final c = cast;
+    if (c == null) return;
+    await c.setVolume((c.volume ?? 1) + direction.index / _volumeSteps);
+  }
+
+  // ---------- Commandes ----------
+
+  @override
+  Future<void> play() => cast?.play() ?? player.play();
+
+  @override
+  Future<void> pause() => cast?.pause() ?? player.pause();
 
   @override
   Future<void> stop() async {
+    // Notification balayée pendant une diffusion : l'enceinte s'arrête aussi.
+    await cast?.pause();
     await player.stop();
     await super.stop();
   }
 
   @override
-  Future<void> seek(Duration position) => player.seek(position);
+  Future<void> seek(Duration position) => cast?.seek(position) ?? player.seek(position);
 
   @override
-  Future<void> skipToNext() => player.seekToNext();
+  Future<void> skipToNext() => cast != null ? _serial(_castNext) : player.seekToNext();
 
   @override
   Future<void> skipToPrevious() async {
     // Comme une vraie appli : retour au début si on est à plus de 3 s.
-    if (player.position > const Duration(seconds: 3)) {
-      await player.seek(Duration.zero);
+    if (livePosition > const Duration(seconds: 3)) {
+      await seek(Duration.zero);
+    } else if (cast != null) {
+      await _serial(() async {
+        final i = _castIndex;
+        if (cast != null && i > 0) await _playAt(i - 1);
+      });
     } else {
       await player.seekToPrevious();
     }
@@ -319,8 +481,7 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
         final target = _entries[index];
         await _clearUpNext(keep: target);
         final j = _entries.indexOf(target);
-        if (j >= 0) await player.seek(Duration.zero, index: j);
-        unawaited(player.play());
+        if (j >= 0) await _playAt(j);
       });
 
   @override
@@ -365,7 +526,8 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
       });
 
   void _broadcastState(PlaybackEvent event) {
-    final playing = player.playing;
+    final c = cast;
+    final playing = this.playing;
     playbackState.add(playbackState.value.copyWith(
       controls: [
         MediaControl.skipToPrevious,
@@ -378,7 +540,9 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
         MediaAction.seekBackward,
       },
       androidCompactActionIndices: const [0, 1, 2],
-      processingState: const {
+      processingState: c != null
+          ? (c.buffering ? AudioProcessingState.buffering : AudioProcessingState.ready)
+          : const {
         ProcessingState.idle: AudioProcessingState.idle,
         ProcessingState.loading: AudioProcessingState.loading,
         ProcessingState.buffering: AudioProcessingState.buffering,
@@ -386,8 +550,8 @@ class PlatineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
         ProcessingState.completed: AudioProcessingState.completed,
       }[player.processingState]!,
       playing: playing,
-      updatePosition: player.position,
-      bufferedPosition: player.bufferedPosition,
+      updatePosition: livePosition,
+      bufferedPosition: c != null ? livePosition : player.bufferedPosition,
       speed: player.speed,
       queueIndex: event.currentIndex,
     ));

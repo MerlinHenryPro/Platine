@@ -47,14 +47,14 @@ class HomeWidgetService {
   Future<void> _push({bool force = false}) async {
     final item = audio.mediaItem.value;
     final state = audio.playbackState.value;
-    final duration = item?.duration ?? audio.player.duration;
+    final duration = item?.duration ?? audio.duration;
     final data = <String, Object?>{
       'title': item?.title ?? '',
       'artist': item?.artist ?? '',
       'cover': item?.artUri?.scheme == 'file' ? item!.artUri!.toFilePath() : null,
       'playing': state.playing,
       'hasItem': item != null,
-      'position': audio.player.position.inMilliseconds,
+      'position': audio.livePosition.inMilliseconds,
       'duration': duration?.inMilliseconds ?? 0,
     };
     // Rien de neuf (hors position) : pas besoin de redessiner le widget.

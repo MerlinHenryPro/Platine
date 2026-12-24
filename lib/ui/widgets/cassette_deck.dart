@@ -69,7 +69,7 @@ class _CassetteDeckState extends State<CassetteDeck> with SingleTickerProviderSt
       pos.floor(),
       _scrub.engaged,
       _scrub.velocity < 0,
-      _audio.player.playing,
+      _audio.playing,
       _audio.currentTrack,
       (_scrub.duration > 0 ? pos / _scrub.duration * 2000 : 0).round(),
     );
@@ -77,7 +77,7 @@ class _CassetteDeckState extends State<CassetteDeck> with SingleTickerProviderSt
       _shown = state;
       _idleFrames = 0;
       setState(() {});
-    } else if (!_audio.player.playing && !_scrub.engaged && ++_idleFrames > 30) {
+    } else if (!_audio.playing && !_scrub.engaged && ++_idleFrames > 30) {
       // À l'arrêt depuis une demi-seconde : plus aucune image calculée.
       _ticker.muted = true;
     }
@@ -103,7 +103,7 @@ class _CassetteDeckState extends State<CassetteDeck> with SingleTickerProviderSt
     final pos = _scrub.position;
     final dur = _scrub.duration;
     final progress = dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0;
-    final playing = _audio.player.playing || _scrub.engaged;
+    final playing = _audio.playing || _scrub.engaged;
 
     return LayoutBuilder(
       builder: (context, c) {
