@@ -9,6 +9,7 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:provider/provider.dart';
 
 import 'services/audio_handler.dart';
+import 'services/convert_service.dart';
 import 'services/crash_log.dart';
 import 'services/library_service.dart';
 import 'services/storage_service.dart';
@@ -19,6 +20,7 @@ import 'services/import_service.dart';
 import 'services/update_service.dart';
 import 'services/youtube_service.dart';
 import 'theme/platine_theme.dart';
+import 'ui/screens/metadata_screen.dart';
 import 'ui/screens/settings_screen.dart';
 import 'ui/screens/shelf_screen.dart';
 import 'ui/screens/sync_screen.dart';
@@ -76,6 +78,8 @@ Future<void> main() async {
       Provider<UpdateService>(create: (_) => UpdateService()),
       Provider<YoutubeService>.value(value: youtube),
       ChangeNotifierProvider<ImportService>.value(value: importer),
+      // Continue en arrière-plan quand on quitte l'écran de conversion.
+      ChangeNotifierProvider<ConvertService>(create: (_) => ConvertService(library)),
     ],
     child: PlatineApp(theme: theme),
   ));
@@ -109,7 +113,7 @@ class PlatineApp extends StatelessWidget {
       title: 'Platine',
       debugShowCheckedModeBanner: false,
       theme: theme.toMaterial(),
-      home: const SyncNotices(child: UpdateChecker(child: FluentFlyoutPrompt(child: ShelfScreen()))),
+      home: const SyncNotices(child: UpdateChecker(child: FluentFlyoutPrompt(child: FileAccessPrompt(child: ShelfScreen())))),
     );
   }
 }

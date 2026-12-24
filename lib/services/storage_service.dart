@@ -36,13 +36,7 @@ class StorageService {
     File? target;
     try {
       await dest.create(recursive: true);
-      final ext = path.contains('.') ? path.split('.').last : 'm4a';
-      final base = _safeName([artist, title].whereType<String>().where((s) => s.trim().isNotEmpty).join(' - '));
-      final stem = base.isEmpty ? src.uri.pathSegments.last.replaceAll(RegExp(r'\.[^.]+$'), '') : base;
-      target = File('${dest.path}/$stem.$ext');
-      for (var n = 2; await target!.exists(); n++) {
-        target = File('${dest.path}/$stem ($n).$ext');
-      }
+      target = await _freeName(dest, src, artist, title);
       // Pas de rename : le dossier privé et le stockage partagé sont deux systèmes de fichiers.
       await src.copy(target.path);
       if (await target.length() != await src.length()) throw const FileSystemException('copie incomplète');
@@ -55,6 +49,32 @@ class StorageService {
       } catch (_) {}
       return path;
     }
+  }
+
+  /// PC : renomme sur place un morceau téléchargé (« <identifiant YouTube>.mp3 »)
+  /// en « Artiste - Titre ». Renvoie l'ancien chemin si c'est impossible.
+  static Future<String> renameToTitle(String path, {String? artist, String? title}) async {
+    final src = File(path);
+    try {
+      return (await src.rename((await _freeName(src.parent, src, artist, title)).path)).path;
+    } catch (e) {
+      debugPrint('Renommage impossible : $e');
+      return path;
+    }
+  }
+
+  /// Fichier libre « Artiste - Titre.ext » dans [dir] (« … (2).ext » si le nom est pris).
+  static Future<File> _freeName(Directory dir, File src, String? artist, String? title) async {
+    final name = src.uri.pathSegments.last;
+    final ext = name.contains('.') ? name.split('.').last : 'm4a';
+    final base = _safeName([artist, title].whereType<String>().where((s) => s.trim().isNotEmpty).join(' - '));
+    final stem = base.isEmpty ? name.replaceAll(RegExp(r'\.[^.]+$'), '') : base;
+    final sep = Platform.pathSeparator;
+    var target = File('${dir.path}$sep$stem.$ext');
+    for (var n = 2; await target.exists(); n++) {
+      target = File('${dir.path}$sep$stem ($n).$ext');
+    }
+    return target;
   }
 
   static String _safeName(String s) {

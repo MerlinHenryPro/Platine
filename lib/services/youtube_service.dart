@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../models/track.dart';
+import 'mp3_service.dart';
 import 'storage_service.dart';
 
 /// Un résultat de recherche YouTube.
@@ -35,11 +37,12 @@ class YtResult {
 ///   dans le dossier de l'appli et peut être mis à jour depuis l'appli.
 /// - Mobile, ou PC si yt-dlp échoue : youtube_explode_dart (pur Dart, aucune dépendance).
 ///
-/// On récupère le flux audio d'origine (m4a de préférence) sans réencodage,
-/// donc pas besoin de ffmpeg. Titre, artiste, album et pochette sont repris de
+/// On récupère le flux audio d'origine (m4a de préférence, YouTube n'a pas de MP3),
+/// puis Mp3Service le convertit au format choisi (MP3 par défaut). Titre, artiste, album et pochette sont repris de
 /// YouTube (« musicData » quand la vidéo est un morceau référencé).
 class YoutubeService {
   final _yt = YoutubeExplode();
+  final _mp3 = Mp3Service();
 
   /// yt-dlp embarqué dans l'APK Android (youtubedl-android, comme Seal).
   static const _android = MethodChannel('platine/ytdlp');
@@ -116,11 +119,42 @@ class YoutubeService {
     // Lien ou identifiant collé : on renvoie directement la vidéo.
     final id = VideoId.parseVideoId(q);
     if (id != null) {
-      final v = await _yt.videos.get(id);
-      return [_toResult(v)];
+      try {
+        return [_toResult(await _yt.videos.get(id))];
+      } catch (_) {
+        // Page refusée (contrôle anti-robot) : le titre reste disponible par oEmbed.
+        final r = await _oEmbed(id);
+        if (r == null) rethrow;
+        return [r];
+      }
     }
     final list = await _yt.search.search(q);
     return list.where((v) => !v.isLive).map(_toResult).toList();
+  }
+
+  /// La saisie est-elle un lien (ou un identifiant) de vidéo ?
+  static bool isVideoLink(String q) => VideoId.parseVideoId(q.trim()) != null;
+
+  /// Titre et chaîne d'une vidéo par l'API publique oEmbed ; null si indisponible.
+  Future<YtResult?> _oEmbed(String id) async {
+    final client = HttpClient();
+    try {
+      final res = await (await client.getUrl(Uri.https('www.youtube.com', '/oembed',
+              {'url': 'https://www.youtube.com/watch?v=$id', 'format': 'json'})))
+          .close();
+      if (res.statusCode != 200) return null;
+      final j = jsonDecode(await res.transform(utf8.decoder).join()) as Map;
+      return YtResult(
+        id: id,
+        title: '${j['title']}',
+        author: '${j['author_name'] ?? ''}'.replaceAll(RegExp(r'\s*-\s*Topic$'), ''),
+        thumbUrl: 'https://i.ytimg.com/vi/$id/hqdefault.jpg',
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
   }
 
   YtResult _toResult(Video v) => YtResult(
@@ -148,7 +182,10 @@ class YoutubeService {
 
   /// Télécharge l'audio d'une vidéo et renvoie le morceau prêt à entrer dans la collection.
   /// [onProgress] reçoit une valeur entre 0 et 1.
-  Future<Track> download(String videoId, {YtResult? hint, void Function(double)? onProgress}) async {
+  /// Si la conversion au [format] demandé échoue, le morceau est gardé dans son format d'origine
+  /// (voir [Track.path]) plutôt que perdu.
+  Future<Track> download(String videoId,
+      {YtResult? hint, OutputFormat format = OutputFormat.mp3, void Function(double)? onProgress}) async {
     // La page de la vidéo peut être refusée alors que les flux sont accessibles :
     // dans ce cas on garde les infos de la recherche.
     Video? video;
@@ -158,22 +195,32 @@ class YoutubeService {
       video = null;
     }
     final dir = await musicDir();
+    // La conversion occupe la fin de la barre de progression.
+    final onDownload = onProgress == null ? null : (double p) => onProgress(p * 0.85);
 
     String? path;
     Object? ytDlpError;
     if (_desktop || Platform.isAndroid) {
       try {
         path = Platform.isAndroid
-            ? await _downloadWithAndroidYtDlp(videoId, dir, onProgress)
-            : await _downloadWithYtDlp(videoId, dir, onProgress);
+            ? await _downloadWithAndroidYtDlp(videoId, dir, onDownload)
+            : await _downloadWithYtDlp(videoId, dir, onDownload);
       } catch (e) {
         ytDlpError = e; // on retente avec la bibliothèque Dart
       }
     }
     try {
-      path ??= await _downloadWithExplode(VideoId(videoId), dir, onProgress);
+      path ??= await _downloadWithExplode(VideoId(videoId), dir, onDownload);
     } catch (e) {
       throw Exception(ytDlpError != null ? '$e (yt-dlp : $ytDlpError)' : '$e');
+    }
+
+    var file = path;
+    try {
+      file = await _mp3.convert(path,
+          format: format, duration: video?.duration ?? hint?.duration, onProgress: onProgress == null ? null : (p) => onProgress(0.85 + p * 0.15));
+    } catch (e) {
+      debugPrint('Conversion en ${format.ext} impossible : $e');
     }
 
     final cover = await _downloadCover(videoId);
@@ -185,11 +232,13 @@ class YoutubeService {
     // Android : rangé dans Musique/Platine, hors du dossier privé de l'appli
     // (sinon chaque morceau grossit la taille de Platine dans les réglages du téléphone).
     if (Platform.isAndroid) {
-      path = await StorageService.moveToPublicMusic(path, artist: artist, title: title);
+      file = await StorageService.moveToPublicMusic(file, artist: artist, title: title);
+    } else {
+      file = await StorageService.renameToTitle(file, artist: artist, title: title);
     }
     return Track(
       id: 'yt-$videoId',
-      path: path,
+      path: file,
       title: title,
       artist: artist,
       album: music?.album, // sans album => rangé en cassette

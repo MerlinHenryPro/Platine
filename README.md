@@ -23,6 +23,8 @@ on les garde sur ses appareils, et on les écoute sans abonnement ni publicité.
 
 **Bibliothèque**
 - Import de fichiers ou de dossiers (mp3, flac, m4a, ogg, opus, wav), avec tags et pochettes.
+- Dossiers suivis : rescan à la demande, dossiers ignorés, et ouverture d'un morceau dans
+  l'explorateur de fichiers.
 - Étagères de pochettes pour les albums et playlists, cassettes pour les titres.
 - Onglets Titres, Albums, Artistes, Playlists, Dossiers et Genres, avec tris et index A-Z.
 - Playlists avec emoji : création, ajout de titres, suppression.
@@ -31,8 +33,13 @@ on les garde sur ses appareils, et on les écoute sans abonnement ni publicité.
   iTunes, puis écriture dans le fichier.
 
 **Récupérer sa musique**
+- Infos trouvées en ligne : choix champ par champ (ou toutes) avant l'écriture dans le fichier ;
+  pochettes trop lourdes allégées pour mobile sur demande.
 - Téléchargement depuis YouTube par recherche ou lien (audio d'origine, avec titre, artiste,
   album et pochette), avec connexion à son compte YouTube.
+- Conversion de fichiers ou de dossiers entiers (menu ＋ › « Convertir des fichiers audio ») vers
+  MP3, M4A, FLAC ou WAV, plus OGG et Opus sur PC, avec tags et pochettes. ffmpeg sur PC ;
+  encodeurs du téléphone et LAME sur Android (son 16 bits, pas de M4A au-delà de 48 kHz).
 - Import de playlists entières depuis YouTube, Spotify et Deezer : chaque morceau est retrouvé
   puis téléchargé.
 
@@ -116,8 +123,11 @@ l'audio en arrière-plan et les widgets d'écran d'accueil.
 - Téléchargement : **fait** (menu ＋ › « Télécharger depuis YouTube »). Sur PC, yt-dlp est
   récupéré automatiquement au premier usage depuis ses publications GitHub officielles et
   se met à jour via le bouton en haut de l'écran ; sur mobile (ou si yt-dlp échoue),
-  youtube_explode_dart prend le relais. On garde le flux audio d'origine (m4a), sans
-  réencodage, donc pas besoin de ffmpeg. Les morceaux vont dans `Musique/Platine` sur PC.
+  youtube_explode_dart prend le relais. YouTube ne fournit pas de MP3 : le flux
+  d'origine (m4a) est converti après le téléchargement, au format et au débit demandés
+  (MP3 par défaut, en automatique : 192 kbps, 320 si la source dépasse 170 kbps ; M4A = fichier
+  d'origine ; Opus, FLAC et WAV sur PC). Sur PC, ffmpeg est récupéré au premier usage (~30 Mo) ; sur Android, le décodeur
+  du téléphone et LAME s'en chargent. Si la conversion échoue, le m4a est gardé. Les morceaux vont dans `Musique/Platine` sur PC.
   Un morceau sans album YouTube devient une cassette.
 - Reste à faire : connexion au compte YouTube Music et lecture en streaming, import de
   playlists entières.

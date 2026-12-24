@@ -10,8 +10,10 @@ import '../../services/library_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/taskbar_service.dart';
 import '../../services/update_service.dart';
+import '../../services/tag_writer.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
+import 'folders_screen.dart';
 import 'metadata_screen.dart';
 import 'player_screen.dart' show kCoverOnlyPref;
 import 'taskbar_settings.dart';
@@ -110,6 +112,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (todo.isEmpty) {
       setState(() => _fillStatus = 'Tous les morceaux ont déjà leurs infos.');
       return;
+    }
+    if (todo.any(lib.needsFileAccess) && !await lib.hasFileWriteAccess()) {
+      if (!mounted) return;
+      await askFileWriteAccess(context);
+      if (!mounted) return;
     }
     setState(() {
       _fillProgress = 0;
@@ -215,6 +222,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 14),
                 TaskbarSettingsCard(decoration: card),
               ],
+              const SizedBox(height: 14),
+              Material(
+                color: card.color,
+                borderRadius: BorderRadius.circular(16),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+                  title: Text('Dossiers de musique', style: theme.display(22)),
+                  subtitle: Text(
+                    'Rescanner, ajouter ou ignorer des dossiers',
+                    style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                  ),
+                  trailing: Icon(Icons.chevron_right_rounded, color: theme.paper),
+                  onTap: () => Navigator.of(context).push(FoldersScreen.route()),
+                ),
+              ),
               if (Platform.isAndroid) ...[
                 const SizedBox(height: 14),
                 StorageCard(decoration: card),
@@ -285,6 +308,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onChanged: lib.setAutoFillOnImport,
                       title: Text('Compléter automatiquement à l\'import', style: theme.body(15)),
                     ),
+                    Text('Infos à compléter', style: theme.body(15)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        for (final f in TagField.values)
+                          FilterChip(
+                            label: Text(f.label),
+                            selected: lib.autoFillFields.contains(f),
+                            onSelected: (on) {
+                              final fields = lib.autoFillFields;
+                              on ? fields.add(f) : fields.remove(f);
+                              lib.setAutoFillFields(fields);
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     if (Platform.isAndroid)
                       FutureBuilder<bool>(
                         future: lib.hasFileWriteAccess(),

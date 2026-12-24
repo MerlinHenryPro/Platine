@@ -8,6 +8,7 @@ import '../../services/library_service.dart';
 import '../../services/youtube_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
+import '../widgets/format_sheet.dart';
 import '../widgets/track_tile.dart' show formatDuration;
 import 'import_screen.dart';
 import 'youtube_login_screen.dart';
@@ -43,8 +44,12 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
       _error = null;
     });
     try {
-      final r = await context.read<YoutubeService>().search(_query.text);
-      if (mounted) setState(() => _results = r);
+      final asked = _query.text;
+      final r = await context.read<YoutubeService>().search(asked);
+      if (!mounted) return;
+      // Lien collé : la barre affiche le titre de la vidéo à la place.
+      if (r.length == 1 && _query.text == asked && YoutubeService.isVideoLink(asked)) _query.text = r.single.title;
+      setState(() => _results = r);
     } catch (e) {
       if (mounted) setState(() => _error = 'Recherche impossible : $e');
     } finally {
@@ -56,19 +61,22 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
     final yt = context.read<YoutubeService>();
     final lib = context.read<LibraryService>();
     final messenger = ScaffoldMessenger.of(context);
+    final format = await pickDownloadFormat(context, r.title);
+    if (format == null || !mounted || _progress.containsKey(r.id)) return;
     setState(() {
       _progress[r.id] = 0;
       _failed.remove(r.id);
     });
     try {
-      final track = await yt.download(r.id, hint: r, onProgress: (p) {
+      final track = await yt.download(r.id, hint: r, format: format, onProgress: (p) {
         if (mounted) setState(() => _progress[r.id] = p);
       });
       await lib.addTrack(track);
       messenger.showSnackBar(SnackBar(
-        content: Text(track.isLoose
-            ? '« ${track.title} » rangé dans le carton à cassettes'
-            : '« ${track.title} » rangé dans l\'album ${track.album}'),
+        content: Text((track.isLoose
+                ? '« ${track.title} » rangé dans le carton à cassettes'
+                : '« ${track.title} » rangé dans l\'album ${track.album}') +
+            (format.matches(track.path) ? '' : ' (conversion en ${format.ext.toUpperCase()} impossible, format d\'origine gardé)')),
       ));
     } catch (e) {
       if (mounted) setState(() => _failed.add(r.id));

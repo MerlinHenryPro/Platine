@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -11,10 +12,10 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../models/sleeve.dart';
 import '../models/track.dart';
+import 'folder_scan.dart';
 import 'metadata_service.dart';
 import 'storage_service.dart';
-
-const _audioExtensions = {'mp3', 'mp4', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wav'};
+import 'tag_writer.dart';
 
 /// La collection : import de fichiers locaux, lecture des tags,
 /// regroupement en pochettes (albums/playlists) et cassettes (morceaux seuls).
@@ -60,12 +61,17 @@ class LibraryService extends ChangeNotifier {
           final track = Track.fromJson(t as Map<String, dynamic>);
           _tracks[track.id] = track;
         }
+        for (final t in (j['hiddenTracks'] as List? ?? [])) {
+          final track = Track.fromJson(t as Map<String, dynamic>);
+          _hidden[track.id] = track;
+        }
         for (final p in (j['playlists'] as List? ?? [])) {
           _playlists.add(Playlist.fromJson(p as Map<String, dynamic>));
         }
         final settings = j['settings'] as Map<String, dynamic>? ?? {};
         autoFillOnImport = settings['autoFillOnImport'] as bool? ?? true;
         _prefs.addAll((settings['prefs'] as Map?)?.cast<String, dynamic>() ?? {});
+        _guessFollowedFolders();
         final h = j['metaHistory'] as Map<String, dynamic>? ?? {};
         h.forEach((id, list) {
           if (list is List) _history[id] = [for (final e in list) (e as Map).cast<String, dynamic>()];
@@ -96,6 +102,7 @@ class LibraryService extends ChangeNotifier {
         _dirty = false;
         final json = jsonEncode({
           'tracks': _tracks.values.map((t) => t.toJson()).toList(),
+          'hiddenTracks': _hidden.values.map((t) => t.toJson()).toList(),
           'playlists': _playlists.map((p) => p.toJson()).toList(),
           'settings': {'autoFillOnImport': autoFillOnImport, 'prefs': _prefs},
           'metaHistory': _history,
@@ -126,12 +133,15 @@ class LibraryService extends ChangeNotifier {
   }
 
   /// Choisir des fichiers audio (toutes plateformes).
-  Future<void> pickFiles() async {
+  Future<void> pickFiles() async => importPaths(await chooseFiles());
+
+  /// Ouvre le sélecteur et renvoie les fichiers audio choisis, sans les importer.
+  Future<List<String>> chooseFiles() async {
     if (Platform.isAndroid) await _ensurePermission();
     final files = await FilePicker.pickFiles(type: FileType.audio);
     var paths = files.map((f) => f.path).whereType<String>().toList();
     if (Platform.isAndroid) paths = await _adoptPickerCopies(paths);
-    await importPaths(paths);
+    return paths;
   }
 
   // ---------- Copies du sélecteur (Android) ----------
@@ -250,9 +260,9 @@ class LibraryService extends ChangeNotifier {
       // peut appartenir à un téléchargement en cours).
       // Elles ne sont plus effacées tout de suite : elles passent dans
       // covers/retirees et restent au choix (« Pochettes de Platine ») 90 jours.
-      _history.removeWhere((id, _) => !_tracks.containsKey(id));
+      _history.removeWhere((id, _) => !_tracks.containsKey(id) && !_hidden.containsKey(id));
       final used = {
-        ..._tracks.values.map((t) => t.coverPath).whereType<String>(),
+        for (final t in [..._tracks.values, ..._hidden.values]) ?t.coverPath,
         for (final list in _history.values) ...list.map((e) => e['coverPath']).whereType<String>(),
       };
       final covers = Directory('${_dataDir.path}/covers');
@@ -284,45 +294,278 @@ class LibraryService extends ChangeNotifier {
     }
   }
 
-  /// Choisir un dossier et l'analyser récursivement (surtout PC).
-  Future<void> pickFolder() async {
+  /// Choisir un dossier : il est analysé (sous-dossiers compris) puis suivi,
+  /// c'est-à-dire relu à chaque rescan. null si rien n'a été choisi.
+  Future<ScanResult?> pickFolder() async {
     if (!await _ensurePermission()) {
       lastError = 'Permission refusée pour lire la musique.';
       notifyListeners();
-      return;
+      return ScanResult(error: lastError);
     }
-    // ignore: deprecated_member_use
-    final dir = await FilePicker.getDirectoryPath(dialogTitle: 'Dossier de musique');
-    if (dir == null) return;
-    final paths = <String>[];
-    try {
-      await for (final e in Directory(dir).list(recursive: true, followLinks: false)) {
-        if (e is File && _audioExtensions.contains(e.path.split('.').last.toLowerCase())) {
-          paths.add(e.path);
-        }
-      }
-    } catch (e) {
-      lastError = 'Impossible de lire le dossier : $e';
-    }
-    await importPaths(paths);
+    final dir = await chooseFolder('Dossier de musique');
+    return dir == null ? null : followFolder(dir);
   }
 
-  Future<void> importPaths(List<String> paths) async {
-    if (paths.isEmpty) return;
+  /// Droit de lire la musique du téléphone (toujours accordé sur PC).
+  Future<bool> ensureReadAccess() => _ensurePermission();
+
+  /// Le fichier de [t] a été remplacé par une version convertie : le morceau garde
+  /// son identité (playlists, paroles, historique) et pointe vers le nouveau fichier.
+  Future<void> replaceFile(Track t, String path) async {
+    t.path = path;
+    await _save();
+    notifyListeners();
+  }
+
+  /// Sélecteur de dossier du système.
+  Future<String?> chooseFolder(String title) =>
+      // ignore: deprecated_member_use
+      FilePicker.getDirectoryPath(dialogTitle: title);
+
+  /// Ajoute des fichiers précis à la collection.
+  Future<void> importPaths(List<String> paths) => _importPaths(paths);
+
+  Future<List<Track>> _importPaths(List<String> paths) async {
+    if (paths.isEmpty) return const [];
     loading = true;
     notifyListeners();
     final added = <Track>[];
-    for (final p in paths) {
-      final id = sha1.convert(utf8.encode(p)).toString().substring(0, 16);
-      if (_tracks.containsKey(id)) continue;
-      final t = await _readTrack(id, p);
-      _tracks[id] = t;
-      added.add(t);
+    try {
+      final known = {for (final t in _tracks.values) pathKey(t.path)};
+      final removed = _strings(_removedPref).toSet();
+      final before = removed.length;
+      for (final (i, p) in paths.indexed) {
+        scanProgress.value = (i, paths.length);
+        removed.remove(p); // ajouté exprès : il n'est plus « retiré »
+        if (!known.add(pathKey(p))) continue;
+        final t = await _readTrack(_freeId(p), p);
+        _hidden.remove(t.id);
+        _tracks[t.id] = t;
+        added.add(t);
+      }
+      if (removed.length != before) _prefs[_removedPref] = removed.toList();
+    } finally {
+      loading = false;
+      scanProgress.value = null;
     }
-    loading = false;
     await _save();
     notifyListeners();
     if (autoFillOnImport) _queueAutoFill(added);
+    return added;
+  }
+
+  /// Identifiant d'un nouveau morceau : le hash de son chemin, sauf s'il est déjà
+  /// pris par un morceau qui se trouvait là avant d'être déplacé.
+  String _freeId(String path) {
+    var seed = path;
+    while (true) {
+      final id = sha1.convert(utf8.encode(seed)).toString().substring(0, 16);
+      final owner = _tracks[id] ?? _hidden[id];
+      if (owner == null || pathKey(owner.path) == pathKey(path)) return id;
+      seed = '$seed#';
+    }
+  }
+
+  // ---------- Dossiers suivis et ignorés ----------
+
+  static const _followedPref = 'musicFolders';
+  static const _ignoredPref = 'ignoredFolders';
+
+  /// Chemins des morceaux retirés à la main : un rescan ne les remet pas.
+  static const _removedPref = 'removedPaths';
+
+  /// Morceaux des dossiers ignorés : cachés, mais gardés avec leurs infos et leur
+  /// place dans les playlists pour le jour où le dossier est repris.
+  final Map<String, Track> _hidden = {};
+
+  /// Avancement de la lecture des nouveaux morceaux (fait, total).
+  final ValueNotifier<(int, int)?> scanProgress = ValueNotifier(null);
+
+  List<String> _strings(String key) => (_prefs[key] as List?)?.whereType<String>().toList() ?? [];
+
+  List<String> get followedFolders => _strings(_followedPref);
+  List<String> get ignoredFolders => _strings(_ignoredPref);
+  int get removedCount => _strings(_removedPref).length;
+  FolderRules get _rules => FolderRules(followed: followedFolders, ignored: ignoredFolders);
+
+  int hiddenIn(String dir) => _hidden.values.where((t) => isInside(t.path, dir)).length;
+  int tracksIn(String dir) => _tracks.values.where((t) => isInside(t.path, dir)).length;
+
+  /// Première ouverture depuis que Platine retient les dossiers : on les déduit
+  /// des morceaux déjà présents.
+  void _guessFollowedFolders() {
+    if (_prefs.containsKey(_followedPref) || _tracks.isEmpty || Platform.isIOS) return;
+    _prefs[_followedPref] = guessFolders([
+      for (final t in _tracks.values)
+        if (!t.path.startsWith('http') &&
+            !isInside(t.path, _dataDir.path) &&
+            (!Platform.isAndroid || _isSharedStorage(t.path)))
+          t.folder,
+    ]);
+  }
+
+  /// Suit un dossier (ou reprend un dossier ignoré) et l'analyse.
+  Future<ScanResult> followFolder(String dir) async {
+    // Le sélecteur Android renvoie « / » pour un dossier auquel il n'a pas accès.
+    if (pathKey(dir).isEmpty) return const ScanResult(error: 'Ce dossier n\'est pas accessible, choisis-en un autre.');
+    if (loading) return const ScanResult(error: 'Une analyse est déjà en cours.');
+    final ignored = ignoredFolders..removeWhere((d) => pathKey(d) == pathKey(dir));
+    var followed = followedFolders;
+    if (!FolderRules(followed: followed, ignored: ignored).isFollowed(dir)) followed.add(dir);
+    // Un dossier déjà couvert par un autre n'a pas besoin de sa propre ligne.
+    followed = [
+      for (final d in followed)
+        if (!FolderRules(
+          followed: [for (final o in followed) if (pathKey(o) != pathKey(d)) o],
+          ignored: ignored,
+        ).isFollowed(d))
+          d,
+    ];
+    _prefs[_followedPref] = followed;
+    _prefs[_ignoredPref] = ignored;
+    // Choisi exprès : les morceaux retirés à la main y reviennent aussi.
+    _prefs[_removedPref] = _strings(_removedPref)..removeWhere((p) => isInside(p, dir));
+
+    final rules = _rules;
+    final paths = {for (final t in _tracks.values) pathKey(t.path)};
+    for (final t in _hidden.values.where((t) => !rules.isIgnored(t.path)).toList()) {
+      _hidden.remove(t.id);
+      if (!_tracks.containsKey(t.id) && paths.add(pathKey(t.path))) _tracks[t.id] = t;
+    }
+    await _save();
+    notifyListeners();
+    return _scan([dir]);
+  }
+
+  /// Ne plus regarder dans ce dossier (ni ses sous-dossiers). Ses morceaux quittent
+  /// la collection ; les fichiers ne sont pas touchés. Renvoie le nombre de morceaux
+  /// cachés, et de quoi tout remettre exactement comme avant (« Annuler »).
+  Future<({int hidden, Future<void> Function() undo})> ignoreFolder(String dir) async {
+    if (pathKey(dir).isEmpty) return (hidden: 0, undo: () async {});
+    final before = _rules;
+    _prefs[_followedPref] = followedFolders..removeWhere((d) => isInside(d, dir));
+    _prefs[_ignoredPref] = [
+      for (final d in ignoredFolders)
+        if (!isInside(d, dir)) d,
+      dir,
+    ];
+    final gone = _tracks.values.where((t) => !t.path.startsWith('http') && isInside(t.path, dir)).toList();
+    for (final t in gone) {
+      _tracks.remove(t.id);
+      _hidden[t.id] = t;
+    }
+    await _save();
+    notifyListeners();
+    return (
+      hidden: gone.length,
+      undo: () async {
+        _prefs[_followedPref] = before.followed;
+        _prefs[_ignoredPref] = before.ignored;
+        for (final t in gone) {
+          if (_hidden.remove(t.id) != null) _tracks[t.id] = t;
+        }
+        await _save();
+        notifyListeners();
+      },
+    );
+  }
+
+  /// Oublie les retraits faits à la main : le prochain rescan remet ces morceaux.
+  Future<void> forgetRemoved() => setPref(_removedPref, <String>[]);
+
+  /// Relit tous les dossiers suivis : ajoute les nouveaux morceaux, retrouve ceux
+  /// qui ont changé de dossier, et signale les fichiers disparus.
+  Future<ScanResult> rescan() async {
+    if (loading) return const ScanResult(error: 'Une analyse est déjà en cours.');
+    if (!await _ensurePermission()) return const ScanResult(error: 'Permission refusée pour lire la musique.');
+    if (followedFolders.isEmpty) return const ScanResult(error: 'Aucun dossier suivi : ajoute d\'abord un dossier.');
+    return _scan(followedFolders);
+  }
+
+  Future<ScanResult> _scan(List<String> dirs) async {
+    loading = true;
+    notifyListeners();
+    try {
+      final rules = _rules;
+      final walk = await walkFolders(FolderRules(followed: dirs, ignored: rules.ignored));
+      final found = {for (final p in walk.files) pathKey(p)};
+      final known = {for (final t in _tracks.values) pathKey(t.path)};
+      final removed = _strings(_removedPref).toSet();
+      final fresh = [
+        for (final p in walk.files)
+          if (!known.contains(pathKey(p)) && !removed.contains(p) && !rules.isIgnored(p)) p,
+      ];
+
+      final missing = <Track>[];
+      for (final t in _tracks.values.toList()) {
+        if (t.path.startsWith('http') || found.contains(pathKey(t.path))) continue;
+        if (!dirs.any((d) => isInside(t.path, d)) || walk.unreadable.any((d) => isInside(t.path, d))) continue;
+        if (!await File(t.path).exists()) missing.add(t);
+      }
+
+      final moved = await _relinkMoved(fresh, missing);
+      if (moved > 0) await _save();
+      final added = await _importPaths(fresh);
+      return ScanResult(added: added.length, moved: moved, missing: missing, unreachable: walk.unreadable);
+    } catch (e) {
+      return ScanResult(error: 'Analyse interrompue : $e');
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Rattache les nouveaux fichiers aux morceaux qu'on connaît déjà : fichier changé
+  /// de dossier (même nom, même durée), ou original d'une copie du sélecteur Android
+  /// (même nom, même taille). Retire de [fresh] et [missing] ceux qui sont rattachés.
+  Future<int> _relinkMoved(List<String> fresh, List<Track> missing) async {
+    String name(String p) => pathKey(p).split('/').last;
+    final byName = <String, List<Track>>{};
+    for (final t in [...missing, ..._tracks.values.where((t) => _isPickerCopy(t.path))]) {
+      byName.putIfAbsent(name(t.path), () => []).add(t);
+    }
+    if (byName.isEmpty) return 0;
+    var moved = 0;
+    for (final p in fresh.toList()) {
+      final candidates = byName[name(p)];
+      if (candidates == null || candidates.isEmpty) continue;
+      Track? match;
+      int? duration;
+      for (final t in candidates) {
+        if (_isPickerCopy(t.path)) {
+          final copy = File(t.path);
+          if (await copy.exists() && await copy.length() == await File(p).length()) match = t;
+        } else {
+          duration ??= (await _readTrack(t.id, p)).durationMs;
+          if (duration > 0 && (duration - t.durationMs).abs() <= 2000) match = t;
+        }
+        if (match != null) break;
+      }
+      if (match == null) continue;
+      candidates.remove(match);
+      match.path = p;
+      missing.remove(match);
+      fresh.remove(p);
+      moved++;
+    }
+    return moved;
+  }
+
+  /// Retire d'un coup des morceaux dont le fichier a disparu.
+  Future<void> removeMissing(List<Track> tracks) async {
+    for (final t in tracks) {
+      _forget(t);
+    }
+    await _save();
+    notifyListeners();
+  }
+
+  void _forget(Track t) {
+    _tracks.remove(t.id);
+    _history.remove(t.id);
+    for (final p in _playlists) {
+      p.trackIds.remove(t.id);
+    }
   }
 
   Future<Track> _readTrack(String id, String path) async {
@@ -364,6 +607,15 @@ class LibraryService extends ChangeNotifier {
 
   /// Ajoute un morceau déjà prêt (ex. téléchargé depuis YouTube).
   Future<void> addTrack(Track t) async {
+    _hidden.remove(t.id);
+    // Un rescan a pu trouver le fichier pendant son téléchargement : une seule entrée.
+    for (final o in _tracks.values.where((o) => o.id != t.id && o.path == t.path).toList()) {
+      _tracks.remove(o.id);
+      for (final p in _playlists) {
+        final i = p.trackIds.indexOf(o.id);
+        if (i >= 0) p.trackIds[i] = t.id;
+      }
+    }
     _tracks[t.id] = t;
     await _save();
     notifyListeners();
@@ -453,8 +705,7 @@ class LibraryService extends ChangeNotifier {
     if (!writeToFile) return null;
     final errors = <String>[];
     for (final t in restored) {
-      final bytes = t.coverPath == null ? null : await _readCover(t.coverPath!);
-      final err = await _writeAll(t, coverBytes: bytes, removeCover: t.coverPath == null);
+      final err = await _writeAll(t, await _editOf(t, TagField.values.toSet()));
       if (err != null) errors.add(err);
     }
     return errors.isEmpty ? null : errors.first;
@@ -480,7 +731,8 @@ class LibraryService extends ChangeNotifier {
 
   /// Édition manuelle (ou validation d'une proposition en ligne).
   /// Les champs à null ne changent pas ; une chaîne vide efface le champ.
-  /// Si [writeToFile], les tags du fichier (MP3, MP4/M4A, FLAC…) sont aussi réécrits.
+  /// Si [writeToFile], les champs donnés sont aussi écrits dans le fichier (MP3,
+  /// MP4/M4A, FLAC…) ; les autres infos du fichier ne sont pas touchées.
   /// Renvoie un message d'erreur si l'écriture dans le fichier a échoué.
   Future<String?> editTracks(
     List<Track> tracks, {
@@ -534,32 +786,87 @@ class LibraryService extends ChangeNotifier {
     notifyListeners();
     if (!writeToFile) return null;
 
+    final fields = {
+      if (title != null) TagField.title,
+      if (artist != null) TagField.artist,
+      if (album != null) TagField.album,
+      if (albumArtist != null) TagField.albumArtist,
+      if (trackNumber != null) TagField.trackNumber,
+      if (year != null) TagField.year,
+      if (genre != null) TagField.genre,
+      if (coverBytes != null || removeCover) TagField.cover,
+    };
     final errors = <String>[];
     for (final t in tracks) {
-      final own = coverBytes ?? (inherited[t.id] == null ? null : await _readCover(inherited[t.id]!));
-      final err = await _writeAll(t, coverBytes: own, removeCover: removeCover);
+      final edit = await _editOf(t, {...fields, if (inherited.containsKey(t.id)) TagField.cover});
+      final err = await _writeAll(t, edit);
       if (err != null) errors.add(err);
     }
     return errors.isEmpty ? null : errors.first;
   }
 
+  /// Les infos actuelles de [t], limitées aux champs [fields].
+  Future<TagEdit> _editOf(Track t, Set<TagField> fields) async {
+    final cover = fields.contains(TagField.cover) && t.coverPath != null ? await _readCover(t.coverPath!) : null;
+    return TagEdit(
+      // Pochette introuvable sur le disque : on ne touche pas à celle du fichier.
+      {...fields}..removeWhere((f) => f == TagField.cover && t.coverPath != null && cover == null),
+      title: t.title,
+      artist: t.artist == 'Artiste inconnu' ? null : t.artist,
+      album: t.album,
+      albumArtist: t.albumArtist,
+      trackNumber: t.trackNumber,
+      year: t.year,
+      genre: t.genre,
+      cover: cover,
+    );
+  }
+
   /// Écrit les tags du morceau dans son fichier (et dans l'original, pour une
   /// copie du sélecteur Android).
-  Future<String?> _writeAll(Track t, {Uint8List? coverBytes, bool removeCover = false}) async {
-    if (t.path.startsWith('http')) return null;
+  Future<String?> _writeAll(Track t, TagEdit edit) async {
+    if (t.path.startsWith('http') || edit.fields.isEmpty) return null;
     final canWriteShared = await hasFileWriteAccess();
     // Copie faite par le sélecteur Android : on écrit aussi dans le fichier d'origine.
     final original = _isPickerCopy(t.path) ? await _findOriginal(t.path) : null;
     String? error;
     for (final path in [t.path, ?original]) {
       if (Platform.isAndroid && _isSharedStorage(path) && !canWriteShared) {
-        error ??= 'Infos enregistrées dans Platine. Pour les écrire dans le fichier, '
-            'autorise Platine à modifier tes fichiers (Réglages > Infos des morceaux).';
+        await _rememberPending(t, edit.fields);
+        error ??= 'Infos enregistrées dans Platine. Elles seront écrites dans le fichier dès que '
+            'tu autorises Platine à modifier tes fichiers (Réglages > Infos des morceaux).';
         continue;
       }
-      error ??= await writeTags(t, path: path, coverBytes: coverBytes, removeCover: removeCover);
+      final err = await _writeTags(path, edit);
+      error ??= err;
     }
     return error;
+  }
+
+  // ---------- Écritures en attente de l'autorisation ----------
+
+  static const _pendingPref = 'pendingTags';
+
+  Future<void> _rememberPending(Track t, Set<TagField> fields) async {
+    final all = Map<String, dynamic>.of(pref<Map>(_pendingPref)?.cast<String, dynamic>() ?? {});
+    all[t.id] = {...?(all[t.id] as List?)?.cast<String>(), for (final f in fields) f.name}.toList();
+    _prefs[_pendingPref] = all;
+    await _save();
+  }
+
+  /// Écrit dans les fichiers les infos gardées de côté faute d'autorisation.
+  Future<void> writePendingTags() async {
+    if (_prefs[_pendingPref] == null || !await hasFileWriteAccess()) return;
+    final all = pref<Map>(_pendingPref)?.cast<String, dynamic>();
+    _prefs.remove(_pendingPref);
+    await _save();
+    for (final e in (all ?? const <String, dynamic>{}).entries) {
+      final t = _tracks[e.key];
+      if (t == null) continue;
+      final names = (e.value as List).cast<String>();
+      final err = await _writeAll(t, await _editOf(t, {for (final f in TagField.values) if (names.contains(f.name)) f}));
+      if (err != null) debugPrint(err);
+    }
   }
 
   // ---------- Droit de modifier les fichiers (Android) ----------
@@ -619,6 +926,7 @@ class LibraryService extends ChangeNotifier {
       await Permission.storage.request();
     }
     final ok = await hasFileWriteAccess();
+    if (ok) unawaited(writePendingTags());
     notifyListeners();
     return ok;
   }
@@ -635,55 +943,52 @@ class LibraryService extends ChangeNotifier {
   }
 
   /// Réécrit les tags du fichier, hors du fil de l'interface.
-  /// Les réécritures passent une par une : chacune charge le fichier audio en
-  /// mémoire, et plusieurs modifications rapprochées en lançaient autant à la fois.
-  Future<String?> writeTags(Track t, {String? path, Uint8List? coverBytes, bool removeCover = false}) {
-    final target = path ?? t.path;
-    final done = _tagWrites.then((_) => _writeTagsAt(target, t, coverBytes: coverBytes, removeCover: removeCover));
-    _tagWrites = done.then((_) {}, onError: (_) {});
+  /// Les réécritures passent une par une : plusieurs modifications rapprochées
+  /// en lançaient autant à la fois.
+  Future<String?> _writeTags(String path, TagEdit edit) {
+    final done = _tagWrites.then((_) async {
+      final name = path.split(Platform.pathSeparator).last;
+      try {
+        await _runTagWrite(path, edit);
+        return null;
+      } on UnsupportedTagFormat catch (e) {
+        return 'Infos enregistrées dans Platine, mais pas dans « $name » : $e.';
+      } on FileSystemException catch (e) {
+        final why = e.osError?.message ?? e.message;
+        return 'Infos enregistrées dans Platine, mais « $name » ne peut pas être modifié ($why). '
+            'S\'il est en cours de lecture ou en lecture seule, change ça puis réessaie.';
+      } catch (e) {
+        return 'Infos enregistrées dans Platine, mais pas dans le fichier « $name » ($e).';
+      }
+    });
+    _tagWrites = done.then((_) {});
     return done;
   }
 
+  // Statique : l'isolat ne doit pas emporter toute la bibliothèque avec lui.
+  static Future<void> _runTagWrite(String path, TagEdit edit) =>
+      Isolate.run(() => writeTagsToFile(File(path), edit));
+
   Future<void> _tagWrites = Future.value();
 
-  Future<String?> _writeTagsAt(String path, Track t, {Uint8List? coverBytes, bool removeCover = false}) async {
-    final title = t.title,
-        artist = t.artist,
-        album = t.album,
-        albumArtist = t.albumArtist,
-        trackNumber = t.trackNumber,
-        year = t.year,
-        genre = t.genre;
-    try {
-      await Isolate.run(() {
-        final file = File(path);
-        if (!file.existsSync()) throw const FileSystemException('fichier introuvable');
-        updateMetadata(file, (m) {
-          m.setTitle(title);
-          m.setArtist(artist == 'Artiste inconnu' ? null : artist);
-          m.setAlbum(album);
-          m.setTrackNumber(trackNumber);
-          m.setYear(year == null ? null : DateTime(year));
-          m.setGenres(genre == null ? [] : [genre]);
-          if (m is Mp3Metadata) m.bandOrOrchestra = albumArtist;
-          if (coverBytes != null) {
-            final png = coverBytes.length > 4 && coverBytes[0] == 0x89 && coverBytes[1] == 0x50;
-            m.setPictures([Picture(coverBytes, png ? 'image/png' : 'image/jpeg', PictureType.coverFront)]);
-          } else if (removeCover) {
-            m.setPictures([]);
-          }
-        });
-      });
-      return null;
-    } catch (e) {
-      return 'Infos enregistrées dans Platine, mais pas dans le fichier '
-          '« ${path.split(Platform.pathSeparator).last} » ($e).';
-    }
+  /// Champs que le remplissage automatique a le droit de compléter (tous par défaut).
+  Set<TagField> get autoFillFields {
+    final names = pref<List>('autoFillFields');
+    return {for (final f in TagField.values) if (names == null || names.contains(f.name)) f};
   }
 
+  Future<void> setAutoFillFields(Set<TagField> fields) =>
+      setPref('autoFillFields', [for (final f in fields) f.name]);
+
   /// Un morceau a-t-il besoin d'être complété ?
-  bool needsInfo(Track t) =>
-      t.artist == 'Artiste inconnu' || t.isLoose || t.coverPath == null || t.year == null || t.genre == null;
+  bool needsInfo(Track t) {
+    final f = autoFillFields;
+    return (f.contains(TagField.artist) && t.artist == 'Artiste inconnu') ||
+        (f.contains(TagField.album) && t.isLoose) ||
+        (f.contains(TagField.cover) && t.coverPath == null) ||
+        (f.contains(TagField.year) && t.year == null) ||
+        (f.contains(TagField.genre) && t.genre == null);
+  }
 
   /// Remplissage automatique : cherche en ligne et complète uniquement
   /// les champs vides, quand la correspondance est sûre.
@@ -740,23 +1045,36 @@ class LibraryService extends ChangeNotifier {
     final best = found.firstOrNull;
     if (best == null || best.score < (artist == null ? 0.62 : 0.72)) return false;
 
+    final allowed = autoFillFields;
+    String? only(TagField f, String? value) => allowed.contains(f) ? value : null;
     Uint8List? cover;
-    if (t.coverPath == null && best.coverUrls.isNotEmpty) {
+    if (allowed.contains(TagField.cover) && t.coverPath == null && best.coverUrls.isNotEmpty) {
       final key = best.coverUrls.first;
       cover = coverCache.containsKey(key)
           ? coverCache[key]
           : coverCache[key] = await metadata.downloadCover(best.coverUrls);
     }
+    final newTitle = only(TagField.title, artist == null ? best.title : null);
+    final newArtist = only(TagField.artist, t.artist == 'Artiste inconnu' ? best.artist : null);
+    // Un single reste une cassette : seul un vrai album le range sur l'étagère.
+    final album = only(TagField.album, t.isLoose && !best.isSingle ? best.album : null);
+    final albumArtist = only(TagField.albumArtist, t.albumArtist == null ? best.albumArtist : null);
+    final trackNumber =
+        only(TagField.trackNumber, t.trackNumber == null && t.isLoose ? best.trackNumber?.toString() : null);
+    final year = only(TagField.year, t.year == null ? best.year?.toString() : null);
+    final genre = only(TagField.genre, t.genre == null ? best.genre : null);
+    if ([newTitle, newArtist, album, albumArtist, trackNumber, year, genre, cover].every((v) => v == null)) {
+      return false;
+    }
     final err = await editTracks(
       [t],
-      title: artist == null ? best.title : null,
-      artist: t.artist == 'Artiste inconnu' ? best.artist : null,
-      // Un single reste une cassette : seul un vrai album le range sur l'étagère.
-      album: t.isLoose && !best.isSingle ? best.album : null,
-      albumArtist: t.albumArtist == null ? best.albumArtist : null,
-      trackNumber: t.trackNumber == null && t.isLoose && best.trackNumber != null ? '${best.trackNumber}' : null,
-      year: t.year == null && best.year != null ? '${best.year}' : null,
-      genre: t.genre == null ? best.genre : null,
+      title: newTitle,
+      artist: newArtist,
+      album: album,
+      albumArtist: albumArtist,
+      trackNumber: trackNumber,
+      year: year,
+      genre: genre,
       coverBytes: cover,
       writeToFile: writeToFile,
     );
@@ -810,10 +1128,10 @@ class LibraryService extends ChangeNotifier {
   Track? trackByPath(String path) => _tracks.values.where((t) => t.path == path).firstOrNull;
 
   Future<void> removeTrack(Track t) async {
-    _tracks.remove(t.id);
-    _history.remove(t.id);
-    for (final p in _playlists) {
-      p.trackIds.remove(t.id);
+    _forget(t);
+    // Fichier toujours là : on retient ce choix, sinon le prochain rescan le remettrait.
+    if (_rules.isFollowed(t.path) && await File(t.path).exists()) {
+      _prefs[_removedPref] = {..._strings(_removedPref), t.path}.toList();
     }
     await _save();
     notifyListeners();
@@ -912,9 +1230,12 @@ class LibraryService extends ChangeNotifier {
     if (from < 0 || from >= visible.length) return;
     final id = visible.removeAt(from);
     visible.insert(to.clamp(0, visible.length), id);
+    // Les morceaux des dossiers ignorés gardent leur place dans la playlist (à la fin).
+    final hidden = p.trackIds.where((id) => !visible.contains(id)).toList();
     p.trackIds
       ..clear()
-      ..addAll(visible);
+      ..addAll(visible)
+      ..addAll(hidden);
     await _save();
     notifyListeners();
   }
@@ -1025,7 +1346,7 @@ class _OriginalIndex {
         if (!await dir.exists()) continue;
         try {
           await for (final e in dir.list(recursive: true, followLinks: false)) {
-            if (e is File && _audioExtensions.contains(e.path.split('.').last.toLowerCase())) {
+            if (e is File && isAudioPath(e.path)) {
               byName.putIfAbsent(e.path.split('/').last, () => []).add(e.path);
             }
           }

@@ -30,10 +30,16 @@ dependencies:
   provider: ^6.1.5
   google_fonts: ^9.0.0
   crypto: ^3.0.6
+  # Pochettes allégées pour mobile (encodage JPEG)
+  image: ^4.0.0
+  # Appel direct à Windows pour montrer un fichier dans l'explorateur
+  ffi: ^2.1.0
   # Téléchargement YouTube (mobile, et secours sur PC si yt-dlp est absent)
   youtube_explode_dart: ^3.1.0
   # Connexion YouTube intégrée (Android) pour récupérer les cookies utilisés par yt-dlp
   webview_flutter: ^4.14.1
+  # Encodeur MP3 (LAME) pour convertir les téléchargements YouTube sur Android
+  flutter_lame: ^1.0.3
 
 dev_dependencies:
   flutter_test:
