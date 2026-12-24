@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import 'services/audio_handler.dart';
@@ -13,6 +14,7 @@ import 'services/cast/cast_service.dart';
 import 'services/convert_service.dart';
 import 'services/crash_log.dart';
 import 'services/library_service.dart';
+import 'services/playback_store.dart';
 import 'services/storage_service.dart';
 import 'services/sync_service.dart';
 import 'services/taskbar_service.dart';
@@ -44,6 +46,10 @@ Future<void> main() async {
   final audio = await initAudio();
   final library = LibraryService();
   await library.init();
+  // Reprend la file et le titre en cours là où ils en étaient (mise à jour, appli
+  // fermée par le système…). Pas attendu : l'appli s'affiche sans délai.
+  unawaited(getApplicationSupportDirectory().then((dir) => audio.restore(PlaybackStore(dir, library.trackById))));
+  AppLifecycleListener(onHide: audio.saveNow, onDetach: audio.saveNow);
   // Copies du sélecteur et pochettes inutiles : rangées en arrière-plan.
   unawaited(library.tidyStorage());
   // APK de mise à jour resté dans le cache après l'installation.
@@ -79,7 +85,7 @@ Future<void> main() async {
       // Enceintes Google Cast et DLNA.
       ChangeNotifierProvider<CastService>(create: (_) => CastService(audio)),
       ChangeNotifierProvider<TaskbarService>.value(value: taskbar),
-      Provider<UpdateService>(create: (_) => UpdateService()),
+      Provider<UpdateService>(create: (_) => UpdateService(beforeInstall: audio.saveNow)),
       Provider<YoutubeService>.value(value: youtube),
       ChangeNotifierProvider<ImportService>.value(value: importer),
       // Continue en arrière-plan quand on quitte l'écran de conversion.
