@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../../models/sleeve.dart';
 import '../../models/track.dart';
 import '../../services/audio_handler.dart';
+import '../../services/file_explorer.dart';
+import '../../services/folder_scan.dart';
 import '../../services/library_service.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/cover_art.dart';
@@ -117,6 +119,16 @@ Future<void> showTrackActions(BuildContext context, Track t, {TrackContext? from
                 subtitle: const Text('Titre, artiste, album, pochette, recherche en ligne'),
                 onTap: () => go(() => nav.push(MetadataScreen.route([t]))),
               ),
+              if (FileExplorer.canShow(t.path))
+                ListTile(
+                  leading: const Icon(Icons.folder_open_rounded),
+                  title: Text(FileExplorer.label),
+                  subtitle: Text(t.path, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: () => go(() async {
+                    final err = await FileExplorer.showFile(t.path);
+                    if (err != null && context.mounted) _toast(context, err);
+                  }),
+                ),
               ListTile(
                 leading: const Icon(Icons.delete_outline),
                 title: const Text('Retirer de la collection'),
@@ -391,6 +403,7 @@ Future<void> showListActions(
   List<Track> tracks, {
   required String label,
   VoidCallback? onAddTracks,
+  String? folder,
 }) async {
   final audio = context.read<PlatineAudioHandler>();
   await showModalBottomSheet<void>(
@@ -433,10 +446,91 @@ Future<void> showListActions(
               addToPlaylistFlow(context, tracks);
             },
           ),
+          if (folder != null && FileExplorer.canShow(folder))
+            ListTile(
+              leading: const Icon(Icons.folder_open_rounded),
+              title: const Text('Ouvrir dans l\'explorateur de fichiers'),
+              onTap: () async {
+                Navigator.pop(c);
+                final err = await FileExplorer.showFolder(folder);
+                if (err != null && context.mounted) _toast(context, err);
+              },
+            ),
+          if (folder != null && !folder.startsWith('Réseau'))
+            ListTile(
+              leading: const Icon(Icons.folder_off_rounded),
+              title: const Text('Ne plus regarder dans ce dossier'),
+              subtitle: const Text('Ses titres quittent la collection, les fichiers restent'),
+              onTap: () {
+                Navigator.pop(c);
+                ignoreFolderFlow(context, folder);
+              },
+            ),
         ],
       ),
     ),
   );
+}
+
+/// Ignore un dossier, avec « Annuler » sous la main.
+Future<void> ignoreFolderFlow(BuildContext context, String dir) async {
+  final lib = context.read<LibraryService>();
+  final messenger = ScaffoldMessenger.of(context);
+  final (hidden: n, :undo) = await lib.ignoreFolder(dir);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        persist: false,
+        content: Text('Dossier ignoré · $n titre${n > 1 ? 's' : ''} masqué${n > 1 ? 's' : ''}'),
+        action: SnackBarAction(label: 'Annuler', onPressed: undo),
+      ),
+    );
+}
+
+/// Relit les dossiers suivis, dit ce qui a changé, et propose de retirer les
+/// morceaux dont le fichier a disparu.
+Future<void> rescanFlow(BuildContext context) async {
+  final r = await context.read<LibraryService>().rescan();
+  if (context.mounted) await showScanResult(context, r);
+}
+
+Future<void> showScanResult(BuildContext context, ScanResult? r) async {
+  if (r == null || !context.mounted) return;
+  final lib = context.read<LibraryService>();
+  if (r.missing.isEmpty) {
+    _toast(context, r.summary);
+    return;
+  }
+  final n = r.missing.length;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      backgroundColor: const Color(0xFF2A201B),
+      title: Text(n == 1 ? '1 fichier introuvable' : '$n fichiers introuvables'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(r.summary),
+            const SizedBox(height: 10),
+            for (final t in r.missing.take(8)) Text('• ${t.title} — ${t.artist}'),
+            if (n > 8) Text('… et ${n - 8} autres'),
+            const SizedBox(height: 10),
+            const Text(
+              'Les retirer de la collection et des playlists ? Garde-les si le disque ou la carte SD est débranché.',
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Garder')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Retirer')),
+      ],
+    ),
+  );
+  if (ok == true) await lib.removeMissing(r.missing);
 }
 
 /// Pratique pour les écrans : sleeve de playlist → objet Playlist.

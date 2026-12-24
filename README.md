@@ -23,6 +23,8 @@ on les garde sur ses appareils, et on les écoute sans abonnement ni publicité.
 
 **Bibliothèque**
 - Import de fichiers ou de dossiers (mp3, flac, m4a, ogg, opus, wav), avec tags et pochettes.
+- Dossiers suivis : rescan à la demande, dossiers ignorés, et ouverture d'un morceau dans
+  l'explorateur de fichiers.
 - Étagères de pochettes pour les albums et playlists, cassettes pour les titres.
 - Onglets Titres, Albums, Artistes, Playlists, Dossiers et Genres, avec tris et index A-Z.
 - Playlists avec emoji : création, ajout de titres, suppression.

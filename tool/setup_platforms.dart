@@ -173,6 +173,17 @@ class MainActivity : AudioServiceActivity() {
                 previous?.uncaughtException(thread, error)
             }
         }
+        // Ouvrir un dossier dans l'explorateur de fichiers du téléphone.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "platine/files")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "openFolder") {
+                    result.notImplemented()
+                } else if (openFolder(call.argument<String>("path")!!)) {
+                    result.success(null)
+                } else {
+                    result.error("FILES", "Aucun explorateur de fichiers", null)
+                }
+            }
         // Synchro en arrière-plan : service natif léger (PlatineKeepAlive).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "platine/keepalive")
             .setMethodCallHandler { call, result ->
@@ -327,6 +338,33 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    // « Mes fichiers » de Samsung a sa propre commande ; ailleurs, c'est l'appli
+    // Fichiers d'Android qui sait ouvrir un dossier du stockage partagé.
+    private fun openFolder(path: String): Boolean {
+        val attempts = mutableListOf(
+            Intent("samsung.myfiles.intent.action.LAUNCH_MY_FILES")
+                .putExtra("samsung.myfiles.intent.extra.START_PATH", path))
+        // /storage/emulated/0/Music -> primary:Music ; /storage/1234-ABCD/Music -> 1234-ABCD:Music
+        val parts = path.removePrefix("/storage/").split("/")
+        val primary = parts[0] == "emulated"
+        val volume = if (primary) "primary" else parts[0]
+        val inside = parts.drop(if (primary) 2 else 1).joinToString("/")
+        val uri = android.provider.DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents", volume + ":" + inside)
+        attempts.add(Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        for (intent in attempts) {
+            try {
+                startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            } catch (_: Exception) {
+                // Pas d'appli pour cette commande : on essaie la suivante.
+            }
+        }
+        return false
     }
 
     private var ytdlpReady = false
