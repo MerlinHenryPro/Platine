@@ -228,7 +228,6 @@ class _AlbumsTab extends StatefulWidget {
 
 class _AlbumsTabState extends State<_AlbumsTab> {
   final _scroll = ScrollController();
-  final _firstRow = GlobalKey();
 
   @override
   void dispose() {
@@ -266,12 +265,13 @@ class _AlbumsTabState extends State<_AlbumsTab> {
         ),
         Expanded(
           child: AlphaScroll(
+            controller: _scroll,
             positions: positions,
             onJump: (i) {
-              // Toutes les planches ont la même hauteur : celle de la première.
-              final rowH = _firstRow.currentContext?.size?.height;
-              if (rowH == null || !_scroll.hasClients) return;
-              _scroll.jumpTo(((i ~/ per) * rowH).clamp(0.0, _scroll.position.maxScrollExtent));
+              if (!_scroll.hasClients) return;
+              // Hauteur calculée, pas mesurée à l'écran : la première planche
+              // n'existe plus dès qu'on a défilé plus bas.
+              _scroll.jumpTo(((i ~/ per) * ShelfRow.heightFor(size)).clamp(0.0, _scroll.position.maxScrollExtent));
             },
             child: CustomScrollView(
               controller: _scroll,
@@ -279,7 +279,6 @@ class _AlbumsTabState extends State<_AlbumsTab> {
                 SliverList.builder(
                   itemCount: (albums.length / per).ceil(),
                   itemBuilder: (context, row) => ShelfRow(
-                    key: row == 0 ? _firstRow : null,
                     theme: theme,
                     sleeves: albums.skip(row * per).take(per).toList(),
                     sleeveSize: size,

@@ -8,12 +8,17 @@ import '../../theme/platine_theme.dart';
 class WoodPlank extends StatelessWidget {
   final PlatineTheme theme;
   final double height;
-  const WoodPlank({super.key, required this.theme, this.height = 18});
+  const WoodPlank({super.key, required this.theme, this.height = _defaultHeight});
+
+  static const _defaultHeight = 18.0;
+
+  /// Place prise par la planche et ses équerres.
+  static double totalHeight([double height = _defaultHeight]) => height + 14;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: height + 14,
+      height: totalHeight(height),
       child: Stack(
         clipBehavior: Clip.none,
         children: [
