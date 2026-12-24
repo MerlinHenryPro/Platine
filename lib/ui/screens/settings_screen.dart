@@ -13,6 +13,7 @@ import '../../services/update_service.dart';
 import '../../services/tag_writer.dart';
 import '../../theme/platine_theme.dart';
 import '../widgets/brick_wall.dart';
+import 'folders_screen.dart';
 import 'metadata_screen.dart';
 import 'player_screen.dart' show kCoverOnlyPref;
 import 'taskbar_settings.dart';
@@ -221,6 +222,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 14),
                 TaskbarSettingsCard(decoration: card),
               ],
+              const SizedBox(height: 14),
+              Material(
+                color: card.color,
+                borderRadius: BorderRadius.circular(16),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+                  title: Text('Dossiers de musique', style: theme.display(22)),
+                  subtitle: Text(
+                    'Rescanner, ajouter ou ignorer des dossiers',
+                    style: theme.body(14, color: theme.paper.withValues(alpha: 0.6)),
+                  ),
+                  trailing: Icon(Icons.chevron_right_rounded, color: theme.paper),
+                  onTap: () => Navigator.of(context).push(FoldersScreen.route()),
+                ),
+              ),
               if (Platform.isAndroid) ...[
                 const SizedBox(height: 14),
                 StorageCard(decoration: card),

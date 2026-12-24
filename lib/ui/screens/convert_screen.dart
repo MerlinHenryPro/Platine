@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -72,8 +71,7 @@ class _ConvertScreenState extends State<ConvertScreen> {
     });
   }
 
-  // ignore: deprecated_member_use
-  Future<String?> _askFolder(String title) => FilePicker.getDirectoryPath(dialogTitle: title);
+  Future<String?> _askFolder(String title) => context.read<LibraryService>().chooseFolder(title);
 
   Future<void> _pickFolder() async {
     if (!await context.read<LibraryService>().ensureReadAccess()) {

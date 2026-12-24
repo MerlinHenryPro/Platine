@@ -23,6 +23,8 @@ on les garde sur ses appareils, et on les écoute sans abonnement ni publicité.
 
 **Bibliothèque**
 - Import de fichiers ou de dossiers (mp3, flac, m4a, ogg, opus, wav), avec tags et pochettes.
+- Dossiers suivis : rescan à la demande, dossiers ignorés, et ouverture d'un morceau dans
+  l'explorateur de fichiers.
 - Étagères de pochettes pour les albums et playlists, cassettes pour les titres.
 - Onglets Titres, Albums, Artistes, Playlists, Dossiers et Genres, avec tris et index A-Z.
 - Playlists avec emoji : création, ajout de titres, suppression.
@@ -35,6 +37,9 @@ on les garde sur ses appareils, et on les écoute sans abonnement ni publicité.
   pochettes trop lourdes allégées pour mobile sur demande.
 - Téléchargement depuis YouTube par recherche ou lien (audio d'origine, avec titre, artiste,
   album et pochette), avec connexion à son compte YouTube.
+- Conversion de fichiers ou de dossiers entiers (menu ＋ › « Convertir des fichiers audio ») vers
+  MP3, M4A, FLAC ou WAV, plus OGG et Opus sur PC, avec tags et pochettes. ffmpeg sur PC ;
+  encodeurs du téléphone et LAME sur Android (son 16 bits, pas de M4A au-delà de 48 kHz).
 - Import de playlists entières depuis YouTube, Spotify et Deezer : chaque morceau est retrouvé
   puis téléchargé.
 

@@ -18,6 +18,7 @@ import '../widgets/sticker.dart';
 import '../widgets/track_tile.dart';
 import '../widgets/wood_shelf.dart';
 import 'artist_screen.dart';
+import 'folders_screen.dart';
 import 'player_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
@@ -143,7 +144,12 @@ class _Header extends StatelessWidget {
                 case 'files':
                   await lib.pickFiles();
                 case 'folder':
-                  await lib.pickFolder();
+                  final r = await lib.pickFolder();
+                  if (context.mounted) await showScanResult(context, r);
+                case 'rescan':
+                  await rescanFlow(context);
+                case 'folders':
+                  if (context.mounted) await Navigator.of(context).push(FoldersScreen.route());
                 case 'youtube':
                   if (context.mounted) await Navigator.of(context).push(YoutubeScreen.route());
                 case 'import':
@@ -157,6 +163,8 @@ class _Header extends StatelessWidget {
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'files', child: Text('Ajouter des morceaux')),
               PopupMenuItem(value: 'folder', child: Text('Ajouter un dossier')),
+              PopupMenuItem(value: 'rescan', child: Text('Rescanner les dossiers')),
+              PopupMenuItem(value: 'folders', child: Text('Gérer les dossiers')),
               PopupMenuItem(value: 'youtube', child: Text('Télécharger depuis YouTube')),
               PopupMenuItem(value: 'import', child: Text('Importer des playlists (YouTube, Spotify…)')),
               PopupMenuItem(value: 'convert', child: Text('Convertir des fichiers audio')),
@@ -484,12 +492,21 @@ class _GroupTab extends StatelessWidget {
               def: 'name',
               count: _plural(keys.length, folders ? 'dossier' : 'genre'),
               options: const {'name': 'Nom', 'count': 'Nombre de titres'},
+              action: folders
+                  ? TextButton.icon(
+                      style: TextButton.styleFrom(foregroundColor: theme.neon),
+                      onPressed: () => Navigator.of(context).push(FoldersScreen.route()),
+                      icon: const Icon(Icons.folder_copy_outlined),
+                      label: const Text('Gérer'),
+                    )
+                  : null,
             );
           }
           final k = keys[i - 1];
           return RowBackdrop(
             child: GestureDetector(
-              onSecondaryTap: () => showListActions(context, groups[k]!, label: label(k)), // clic droit (PC)
+              onSecondaryTap: () =>
+                  showListActions(context, groups[k]!, label: label(k), folder: folders ? k : null), // clic droit (PC)
               child: ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14),
                 leading: Icon(folders ? Icons.folder_rounded : Icons.local_offer_rounded, color: theme.neon, size: 34),
@@ -507,7 +524,8 @@ class _GroupTab extends StatelessWidget {
                     subtitle: folders ? k : null,
                   ),
                 ),
-                onLongPress: () => showListActions(context, groups[k]!, label: label(k)),
+                onLongPress: () =>
+                    showListActions(context, groups[k]!, label: label(k), folder: folders ? k : null),
               ),
             ),
           );
@@ -602,7 +620,10 @@ class _EmptyShop extends StatelessWidget {
               alignment: WrapAlignment.center,
               children: [
                 FilledButton.icon(
-                  onPressed: lib.pickFolder,
+                  onPressed: () async {
+                    final r = await lib.pickFolder();
+                    if (context.mounted) await showScanResult(context, r);
+                  },
                   icon: const Icon(Icons.folder_open),
                   label: const Text('Un dossier'),
                 ),
