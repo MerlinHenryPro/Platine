@@ -37,7 +37,7 @@ on les garde sur ses appareils, et on les écoute sans abonnement ni publicité.
 
 **Récupérer sa musique**
 - Infos trouvées en ligne : choix champ par champ (ou toutes) avant l'écriture dans le fichier ;
-  pochettes trop lourdes allégées pour mobile sur demande.
+  pochettes trop lourdes allégées pour mobile sur demande, une par une ou toute la collection.
 - Téléchargement depuis YouTube par recherche ou lien (audio d'origine, avec titre, artiste,
   album et pochette), avec connexion à son compte YouTube.
 - Conversion de fichiers ou de dossiers entiers (menu ＋ › « Convertir des fichiers audio ») vers

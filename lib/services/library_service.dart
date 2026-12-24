@@ -13,6 +13,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../models/sleeve.dart';
 import '../models/track.dart';
 import 'folder_scan.dart';
+import 'cover_optimizer.dart';
 import 'metadata_service.dart';
 import 'storage_service.dart';
 import 'tag_writer.dart';
@@ -843,6 +844,59 @@ class LibraryService extends ChangeNotifier {
     return error;
   }
 
+  // ---------- Pochettes allégées en masse ----------
+
+  /// Optimisation en cours ou terminée (gardée ici : elle continue si on quitte l'écran).
+  CoverBatch? coverBatch;
+
+  /// Allège pour mobile les pochettes de toute la collection. Les originales
+  /// restent disponibles (« Restaurer les infos d'avant », « Pochettes de Platine »).
+  /// Si [writeToFiles], l'image contenue dans chaque fichier est aussi remplacée.
+  Future<void> optimizeAllCovers({bool writeToFiles = true}) async {
+    if (coverBatch?.running ?? false) return;
+    // Une image partagée par tout un album n'est traitée qu'une fois.
+    final byCover = <String, List<Track>>{};
+    for (final t in _tracks.values) {
+      if (t.coverPath != null) byCover.putIfAbsent(t.coverPath!, () => []).add(t);
+    }
+    final batch = coverBatch = CoverBatch(byCover.length);
+    notifyListeners();
+    try {
+      for (final MapEntry(key: path, value: group) in byCover.entries) {
+        if (batch.cancelled) break;
+        final source = await _readCover(path);
+        final o = source == null ? null : await CoverOptimizer.optimize(source);
+        // Morceau retiré ou pochette changée entre-temps : on n'y touche pas.
+        final tracks = group.where((t) => identical(_tracks[t.id], t) && t.coverPath == path).toList();
+        if (o != null && tracks.isNotEmpty) {
+          await editTracks(tracks, coverBytes: o.bytes, writeToFile: false);
+          batch.covers++;
+          batch.tracks += tracks.length;
+          batch.savedBytes += o.before.bytes - o.after.bytes;
+          if (writeToFiles) {
+            for (final t in tracks) {
+              final err = await _writeAll(t, await _editOf(t, {TagField.cover}));
+              if (err != null) {
+                batch.notWritten++;
+                debugPrint(err);
+              }
+            }
+          }
+        }
+        batch.done++;
+        notifyListeners();
+      }
+    } finally {
+      batch.running = false;
+      notifyListeners();
+    }
+  }
+
+  void cancelCoverBatch() {
+    coverBatch?.cancelled = true;
+    notifyListeners();
+  }
+
   // ---------- Écritures en attente de l'autorisation ----------
 
   static const _pendingPref = 'pendingTags';
@@ -1370,4 +1424,17 @@ class _OriginalIndex {
     }
     return null;
   }
+}
+
+/// Avancement de l'optimisation des pochettes de toute la collection.
+class CoverBatch {
+  final int total; // images différentes à regarder
+  int done = 0;
+  int covers = 0; // images allégées
+  int tracks = 0; // morceaux qui les utilisent
+  int savedBytes = 0;
+  int notWritten = 0; // morceaux dont le fichier n'a pas pu être modifié
+  bool running = true;
+  bool cancelled = false;
+  CoverBatch(this.total);
 }
