@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -13,6 +14,7 @@ import '../models/sleeve.dart';
 import '../models/track.dart';
 import 'metadata_service.dart';
 import 'storage_service.dart';
+import 'tag_writer.dart';
 
 const _audioExtensions = {'mp3', 'mp4', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wav'};
 
@@ -467,8 +469,7 @@ class LibraryService extends ChangeNotifier {
     if (!writeToFile) return null;
     final errors = <String>[];
     for (final t in restored) {
-      final bytes = t.coverPath == null ? null : await _readCover(t.coverPath!);
-      final err = await _writeAll(t, coverBytes: bytes, removeCover: t.coverPath == null);
+      final err = await _writeAll(t, await _editOf(t, TagField.values.toSet()));
       if (err != null) errors.add(err);
     }
     return errors.isEmpty ? null : errors.first;
@@ -494,7 +495,8 @@ class LibraryService extends ChangeNotifier {
 
   /// Édition manuelle (ou validation d'une proposition en ligne).
   /// Les champs à null ne changent pas ; une chaîne vide efface le champ.
-  /// Si [writeToFile], les tags du fichier (MP3, MP4/M4A, FLAC…) sont aussi réécrits.
+  /// Si [writeToFile], les champs donnés sont aussi écrits dans le fichier (MP3,
+  /// MP4/M4A, FLAC…) ; les autres infos du fichier ne sont pas touchées.
   /// Renvoie un message d'erreur si l'écriture dans le fichier a échoué.
   Future<String?> editTracks(
     List<Track> tracks, {
@@ -548,32 +550,87 @@ class LibraryService extends ChangeNotifier {
     notifyListeners();
     if (!writeToFile) return null;
 
+    final fields = {
+      if (title != null) TagField.title,
+      if (artist != null) TagField.artist,
+      if (album != null) TagField.album,
+      if (albumArtist != null) TagField.albumArtist,
+      if (trackNumber != null) TagField.trackNumber,
+      if (year != null) TagField.year,
+      if (genre != null) TagField.genre,
+      if (coverBytes != null || removeCover) TagField.cover,
+    };
     final errors = <String>[];
     for (final t in tracks) {
-      final own = coverBytes ?? (inherited[t.id] == null ? null : await _readCover(inherited[t.id]!));
-      final err = await _writeAll(t, coverBytes: own, removeCover: removeCover);
+      final edit = await _editOf(t, {...fields, if (inherited.containsKey(t.id)) TagField.cover});
+      final err = await _writeAll(t, edit);
       if (err != null) errors.add(err);
     }
     return errors.isEmpty ? null : errors.first;
   }
 
+  /// Les infos actuelles de [t], limitées aux champs [fields].
+  Future<TagEdit> _editOf(Track t, Set<TagField> fields) async {
+    final cover = fields.contains(TagField.cover) && t.coverPath != null ? await _readCover(t.coverPath!) : null;
+    return TagEdit(
+      // Pochette introuvable sur le disque : on ne touche pas à celle du fichier.
+      {...fields}..removeWhere((f) => f == TagField.cover && t.coverPath != null && cover == null),
+      title: t.title,
+      artist: t.artist == 'Artiste inconnu' ? null : t.artist,
+      album: t.album,
+      albumArtist: t.albumArtist,
+      trackNumber: t.trackNumber,
+      year: t.year,
+      genre: t.genre,
+      cover: cover,
+    );
+  }
+
   /// Écrit les tags du morceau dans son fichier (et dans l'original, pour une
   /// copie du sélecteur Android).
-  Future<String?> _writeAll(Track t, {Uint8List? coverBytes, bool removeCover = false}) async {
-    if (t.path.startsWith('http')) return null;
+  Future<String?> _writeAll(Track t, TagEdit edit) async {
+    if (t.path.startsWith('http') || edit.fields.isEmpty) return null;
     final canWriteShared = await hasFileWriteAccess();
     // Copie faite par le sélecteur Android : on écrit aussi dans le fichier d'origine.
     final original = _isPickerCopy(t.path) ? await _findOriginal(t.path) : null;
     String? error;
     for (final path in [t.path, ?original]) {
       if (Platform.isAndroid && _isSharedStorage(path) && !canWriteShared) {
-        error ??= 'Infos enregistrées dans Platine. Pour les écrire dans le fichier, '
-            'autorise Platine à modifier tes fichiers (Réglages > Infos des morceaux).';
+        await _rememberPending(t, edit.fields);
+        error ??= 'Infos enregistrées dans Platine. Elles seront écrites dans le fichier dès que '
+            'tu autorises Platine à modifier tes fichiers (Réglages > Infos des morceaux).';
         continue;
       }
-      error ??= await writeTags(t, path: path, coverBytes: coverBytes, removeCover: removeCover);
+      final err = await _writeTags(path, edit);
+      error ??= err;
     }
     return error;
+  }
+
+  // ---------- Écritures en attente de l'autorisation ----------
+
+  static const _pendingPref = 'pendingTags';
+
+  Future<void> _rememberPending(Track t, Set<TagField> fields) async {
+    final all = Map<String, dynamic>.of(pref<Map>(_pendingPref)?.cast<String, dynamic>() ?? {});
+    all[t.id] = {...?(all[t.id] as List?)?.cast<String>(), for (final f in fields) f.name}.toList();
+    _prefs[_pendingPref] = all;
+    await _save();
+  }
+
+  /// Écrit dans les fichiers les infos gardées de côté faute d'autorisation.
+  Future<void> writePendingTags() async {
+    if (_prefs[_pendingPref] == null || !await hasFileWriteAccess()) return;
+    final all = pref<Map>(_pendingPref)?.cast<String, dynamic>();
+    _prefs.remove(_pendingPref);
+    await _save();
+    for (final e in (all ?? const <String, dynamic>{}).entries) {
+      final t = _tracks[e.key];
+      if (t == null) continue;
+      final names = (e.value as List).cast<String>();
+      final err = await _writeAll(t, await _editOf(t, {for (final f in TagField.values) if (names.contains(f.name)) f}));
+      if (err != null) debugPrint(err);
+    }
   }
 
   // ---------- Droit de modifier les fichiers (Android) ----------
@@ -633,6 +690,7 @@ class LibraryService extends ChangeNotifier {
       await Permission.storage.request();
     }
     final ok = await hasFileWriteAccess();
+    if (ok) unawaited(writePendingTags());
     notifyListeners();
     return ok;
   }
@@ -649,55 +707,52 @@ class LibraryService extends ChangeNotifier {
   }
 
   /// Réécrit les tags du fichier, hors du fil de l'interface.
-  /// Les réécritures passent une par une : chacune charge le fichier audio en
-  /// mémoire, et plusieurs modifications rapprochées en lançaient autant à la fois.
-  Future<String?> writeTags(Track t, {String? path, Uint8List? coverBytes, bool removeCover = false}) {
-    final target = path ?? t.path;
-    final done = _tagWrites.then((_) => _writeTagsAt(target, t, coverBytes: coverBytes, removeCover: removeCover));
-    _tagWrites = done.then((_) {}, onError: (_) {});
+  /// Les réécritures passent une par une : plusieurs modifications rapprochées
+  /// en lançaient autant à la fois.
+  Future<String?> _writeTags(String path, TagEdit edit) {
+    final done = _tagWrites.then((_) async {
+      final name = path.split(Platform.pathSeparator).last;
+      try {
+        await _runTagWrite(path, edit);
+        return null;
+      } on UnsupportedTagFormat catch (e) {
+        return 'Infos enregistrées dans Platine, mais pas dans « $name » : $e.';
+      } on FileSystemException catch (e) {
+        final why = e.osError?.message ?? e.message;
+        return 'Infos enregistrées dans Platine, mais « $name » ne peut pas être modifié ($why). '
+            'S\'il est en cours de lecture ou en lecture seule, change ça puis réessaie.';
+      } catch (e) {
+        return 'Infos enregistrées dans Platine, mais pas dans le fichier « $name » ($e).';
+      }
+    });
+    _tagWrites = done.then((_) {});
     return done;
   }
 
+  // Statique : l'isolat ne doit pas emporter toute la bibliothèque avec lui.
+  static Future<void> _runTagWrite(String path, TagEdit edit) =>
+      Isolate.run(() => writeTagsToFile(File(path), edit));
+
   Future<void> _tagWrites = Future.value();
 
-  Future<String?> _writeTagsAt(String path, Track t, {Uint8List? coverBytes, bool removeCover = false}) async {
-    final title = t.title,
-        artist = t.artist,
-        album = t.album,
-        albumArtist = t.albumArtist,
-        trackNumber = t.trackNumber,
-        year = t.year,
-        genre = t.genre;
-    try {
-      await Isolate.run(() {
-        final file = File(path);
-        if (!file.existsSync()) throw const FileSystemException('fichier introuvable');
-        updateMetadata(file, (m) {
-          m.setTitle(title);
-          m.setArtist(artist == 'Artiste inconnu' ? null : artist);
-          m.setAlbum(album);
-          m.setTrackNumber(trackNumber);
-          m.setYear(year == null ? null : DateTime(year));
-          m.setGenres(genre == null ? [] : [genre]);
-          if (m is Mp3Metadata) m.bandOrOrchestra = albumArtist;
-          if (coverBytes != null) {
-            final png = coverBytes.length > 4 && coverBytes[0] == 0x89 && coverBytes[1] == 0x50;
-            m.setPictures([Picture(coverBytes, png ? 'image/png' : 'image/jpeg', PictureType.coverFront)]);
-          } else if (removeCover) {
-            m.setPictures([]);
-          }
-        });
-      });
-      return null;
-    } catch (e) {
-      return 'Infos enregistrées dans Platine, mais pas dans le fichier '
-          '« ${path.split(Platform.pathSeparator).last} » ($e).';
-    }
+  /// Champs que le remplissage automatique a le droit de compléter (tous par défaut).
+  Set<TagField> get autoFillFields {
+    final names = pref<List>('autoFillFields');
+    return {for (final f in TagField.values) if (names == null || names.contains(f.name)) f};
   }
 
+  Future<void> setAutoFillFields(Set<TagField> fields) =>
+      setPref('autoFillFields', [for (final f in fields) f.name]);
+
   /// Un morceau a-t-il besoin d'être complété ?
-  bool needsInfo(Track t) =>
-      t.artist == 'Artiste inconnu' || t.isLoose || t.coverPath == null || t.year == null || t.genre == null;
+  bool needsInfo(Track t) {
+    final f = autoFillFields;
+    return (f.contains(TagField.artist) && t.artist == 'Artiste inconnu') ||
+        (f.contains(TagField.album) && t.isLoose) ||
+        (f.contains(TagField.cover) && t.coverPath == null) ||
+        (f.contains(TagField.year) && t.year == null) ||
+        (f.contains(TagField.genre) && t.genre == null);
+  }
 
   /// Remplissage automatique : cherche en ligne et complète uniquement
   /// les champs vides, quand la correspondance est sûre.
@@ -754,23 +809,36 @@ class LibraryService extends ChangeNotifier {
     final best = found.firstOrNull;
     if (best == null || best.score < (artist == null ? 0.62 : 0.72)) return false;
 
+    final allowed = autoFillFields;
+    String? only(TagField f, String? value) => allowed.contains(f) ? value : null;
     Uint8List? cover;
-    if (t.coverPath == null && best.coverUrls.isNotEmpty) {
+    if (allowed.contains(TagField.cover) && t.coverPath == null && best.coverUrls.isNotEmpty) {
       final key = best.coverUrls.first;
       cover = coverCache.containsKey(key)
           ? coverCache[key]
           : coverCache[key] = await metadata.downloadCover(best.coverUrls);
     }
+    final newTitle = only(TagField.title, artist == null ? best.title : null);
+    final newArtist = only(TagField.artist, t.artist == 'Artiste inconnu' ? best.artist : null);
+    // Un single reste une cassette : seul un vrai album le range sur l'étagère.
+    final album = only(TagField.album, t.isLoose && !best.isSingle ? best.album : null);
+    final albumArtist = only(TagField.albumArtist, t.albumArtist == null ? best.albumArtist : null);
+    final trackNumber =
+        only(TagField.trackNumber, t.trackNumber == null && t.isLoose ? best.trackNumber?.toString() : null);
+    final year = only(TagField.year, t.year == null ? best.year?.toString() : null);
+    final genre = only(TagField.genre, t.genre == null ? best.genre : null);
+    if ([newTitle, newArtist, album, albumArtist, trackNumber, year, genre, cover].every((v) => v == null)) {
+      return false;
+    }
     final err = await editTracks(
       [t],
-      title: artist == null ? best.title : null,
-      artist: t.artist == 'Artiste inconnu' ? best.artist : null,
-      // Un single reste une cassette : seul un vrai album le range sur l'étagère.
-      album: t.isLoose && !best.isSingle ? best.album : null,
-      albumArtist: t.albumArtist == null ? best.albumArtist : null,
-      trackNumber: t.trackNumber == null && t.isLoose && best.trackNumber != null ? '${best.trackNumber}' : null,
-      year: t.year == null && best.year != null ? '${best.year}' : null,
-      genre: t.genre == null ? best.genre : null,
+      title: newTitle,
+      artist: newArtist,
+      album: album,
+      albumArtist: albumArtist,
+      trackNumber: trackNumber,
+      year: year,
+      genre: genre,
       coverBytes: cover,
       writeToFile: writeToFile,
     );

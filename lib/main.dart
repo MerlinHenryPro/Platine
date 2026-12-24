@@ -20,6 +20,7 @@ import 'services/import_service.dart';
 import 'services/update_service.dart';
 import 'services/youtube_service.dart';
 import 'theme/platine_theme.dart';
+import 'ui/screens/metadata_screen.dart';
 import 'ui/screens/settings_screen.dart';
 import 'ui/screens/shelf_screen.dart';
 import 'ui/screens/sync_screen.dart';
@@ -112,7 +113,7 @@ class PlatineApp extends StatelessWidget {
       title: 'Platine',
       debugShowCheckedModeBanner: false,
       theme: theme.toMaterial(),
-      home: const SyncNotices(child: UpdateChecker(child: FluentFlyoutPrompt(child: ShelfScreen()))),
+      home: const SyncNotices(child: UpdateChecker(child: FluentFlyoutPrompt(child: FileAccessPrompt(child: ShelfScreen())))),
     );
   }
 }
